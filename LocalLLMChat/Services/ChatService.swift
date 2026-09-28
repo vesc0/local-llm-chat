@@ -1,4 +1,5 @@
 import Foundation
+import FoundationModels
 import os
 
 extension Logger {
@@ -30,6 +31,8 @@ enum ChatServiceError: LocalizedError {
             "No MLX model selected. Choose one in Settings › Manage Downloaded Models."
         case .noModelSelected(.ollama):
             "No Ollama model selected. Choose one in Settings › Select Ollama Model."
+        case .noModelSelected(.apple):
+            SystemLanguageModel.default.availability.reason
         case .invalidHost(let host):
             "\"\(host)\" is not a valid Ollama host. Use a form like http://192.168.1.10:11434."
         case .server(let code):
@@ -51,5 +54,8 @@ enum ChatServiceError: LocalizedError {
     case .mlx:
         guard !settings.localModelName.isEmpty else { throw ChatServiceError.noModelSelected(.mlx) }
         return MLXChatService(modelId: settings.localModelName)
+    case .apple:
+        guard SystemLanguageModel.default.isAvailable else { throw ChatServiceError.noModelSelected(.apple) }
+        return AppleIntelligenceService()
     }
 }

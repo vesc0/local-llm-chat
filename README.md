@@ -5,8 +5,9 @@ Apple's MLX framework, or against an Ollama server on your network.
 
 ## Features
 
-- **Two inference engines** — MLX-Swift for on-device generation on Apple silicon,
-  or Ollama over the local network for heavier models.
+- **Three inference engines** — MLX-Swift for on-device generation on Apple silicon,
+  Apple Intelligence's built-in model with nothing to download, or Ollama over the
+  local network for heavier models.
 - **Multimodal input** — attach images (sent to vision-capable Ollama models) and
   PDF or text documents (extracted and prepended to the prompt).
 - **Reasoning models** — `<think>` traces are separated from the answer and shown
@@ -17,8 +18,8 @@ Apple's MLX framework, or against an Ollama server on your network.
 
 ## Requirements
 
-- iOS 17 or newer
-- Xcode 15 or newer
+- iOS 26 or newer
+- Xcode 26 or newer
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) — the Xcode project is generated,
   not checked in
 

@@ -1,3 +1,4 @@
+import FoundationModels
 import SwiftUI
 
 struct SettingsView: View {
@@ -18,6 +19,8 @@ struct SettingsView: View {
             modelManager.downloadedModels.contains { $0.repoId == viewModel.settings.localModelName }
         case .ollama:
             reachableModels?.contains(viewModel.settings.selectedModel) ?? false
+        case .apple:
+            SystemLanguageModel.default.isAvailable
         }
     }
 
@@ -43,6 +46,8 @@ struct SettingsView: View {
             isCheckingOllama = true
             reachableModels = try? await OllamaService.fetchModels(host: host)
             isCheckingOllama = false
+        case .apple:
+            break
         }
     }
 
@@ -52,7 +57,7 @@ struct SettingsView: View {
                 Section("Model Manager") {
                     Picker("Engine", selection: $viewModel.settings.engine) {
                         ForEach(InferenceEngine.allCases, id: \.self) { engine in
-                            Text(engine.rawValue).tag(engine)
+                            Text(engine.label).tag(engine)
                         }
                     }
                     .pickerStyle(.segmented)
@@ -73,6 +78,10 @@ struct SettingsView: View {
                         NavigationLink("Manage Models") { MLXModelSelectionView() }
                     case .ollama:
                         NavigationLink("Select Ollama Model") { OllamaModelSelectionView() }
+                    case .apple:
+                        if let reason = SystemLanguageModel.default.availability.reason {
+                            Text(reason).foregroundStyle(.secondary)
+                        }
                     }
                 }
 

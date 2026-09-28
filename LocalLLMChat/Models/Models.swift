@@ -77,13 +77,26 @@ enum ThemeMode: String, Codable, CaseIterable, Sendable {
 enum InferenceEngine: String, Codable, CaseIterable, Sendable {
     case ollama = "Ollama (Network)"
     case mlx = "MLX-Swift (Local)"
+    case apple = "Apple Intelligence"
+
+    var label: String {
+        switch self {
+        case .ollama: "Ollama"
+        case .mlx: "MLX"
+        case .apple: "Apple"
+        }
+    }
 }
 
 extension AppSettings {
     /// The active model's short name, without its Hugging Face namespace.
     /// `nil` when no model is selected.
     var activeModelName: String? {
-        let id = engine == .mlx ? localModelName : selectedModel
+        let id = switch engine {
+        case .ollama: selectedModel
+        case .mlx: localModelName
+        case .apple: "Apple Foundation Model"
+        }
         guard !id.isEmpty else { return nil }
         return id.components(separatedBy: "/").last
     }
