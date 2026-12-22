@@ -85,6 +85,10 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("Assistant") {
+                    NavigationLink("Tools & Instructions") { AgentSettingsView() }
+                }
+
                 Section("Storage") {
                     NavigationLink("Manage Uploaded Images") { AttachmentManagerView() }
                     Button("Clear All Cached Models & Data", role: .destructive) {

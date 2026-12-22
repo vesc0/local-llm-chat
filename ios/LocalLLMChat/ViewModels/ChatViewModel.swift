@@ -8,6 +8,7 @@ final class ChatViewModel: ObservableObject {
     @Published private(set) var generatingConversationIds: Set<String> = []
     @Published private(set) var pendingAttachments: [Attachment] = []
     @Published var activeConversationId: String?
+    @Published var toolOptions = ToolOptions()
     @Published var settings: AppSettings {
         didSet { scheduleSettingsSave(changedFrom: oldValue) }
     }
@@ -118,7 +119,8 @@ final class ChatViewModel: ObservableObject {
         if isFirstExchange { conversations[index].title = Self.provisionalTitle(trimmed) }
 
         let assistant = Message(role: .assistant, content: "", isStreaming: true)
-        let history = conversations[index].messages
+        let options = toolOptions
+        let history = Self.withSystemPrompt(conversations[index].messages, settings: settings, webEnabled: options.webSearch)
         conversations[index].messages.append(assistant)
 
         generatingConversationIds.insert(conversationId)
@@ -130,6 +132,7 @@ final class ChatViewModel: ObservableObject {
                 conversationId: conversationId,
                 messageId: assistant.id,
                 settings: settings,
+                options: options,
                 titleAfterwards: isFirstExchange
             )
         }
@@ -146,12 +149,32 @@ final class ChatViewModel: ObservableObject {
         conversationId: String,
         messageId: String,
         settings: AppSettings,
+        options: ToolOptions,
         titleAfterwards: Bool
     ) async {
         do {
             let service = try makeService(settings)
-            for try await token in service.stream(history) {
-                append(token, to: messageId, in: conversationId)
+            let tools = ToolRegistry.activeTools(settings: settings, options: options)
+            for try await event in service.stream(history, tools: tools, thinkingEnabled: options.thinking) {
+                switch event {
+                case .text(let token):
+                    append(token, to: messageId, in: conversationId)
+                case .toolStarted(let record):
+                    update(messageId, in: conversationId) { message in
+                        var calls = message.toolCalls ?? []
+                        calls.append(record)
+                        message.toolCalls = calls
+                    }
+                case .toolFinished(let id, let result, let isError):
+                    update(messageId, in: conversationId) { message in
+                        guard var calls = message.toolCalls,
+                              let idx = calls.firstIndex(where: { $0.id == id })
+                        else { return }
+                        calls[idx].result = result
+                        calls[idx].isError = isError
+                        message.toolCalls = calls
+                    }
+                }
             }
             try Task.checkCancellation()
             update(messageId, in: conversationId) { $0.isStreaming = false }
@@ -233,6 +256,17 @@ final class ChatViewModel: ObservableObject {
     }
 
     // MARK: - Formatting
+
+    static func withSystemPrompt(_ messages: [Message], settings: AppSettings, webEnabled: Bool) -> [Message] {
+        var parts: [String] = []
+        let custom = settings.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !custom.isEmpty { parts.append(custom) }
+        if webEnabled {
+            parts.append("You have access to web_search and fetch_webpage tools for up-to-date information. Cite sources when you use them.")
+        }
+        guard !parts.isEmpty else { return messages }
+        return [Message(role: .system, content: parts.joined(separator: "\n\n"))] + messages
+    }
 
     private static func prompt(_ text: String, attachments: [Attachment]) -> String {
         let documents = attachments.compactMap(\.extractedText)

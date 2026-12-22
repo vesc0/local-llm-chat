@@ -4,7 +4,7 @@ struct OllamaModelSelectionView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var viewModel: ChatViewModel
 
-    @State private var models: [String] = []
+    @State private var models: [OllamaModelInfo] = []
     @State private var errorMessage: String?
     @State private var isConnecting = false
     @State private var hasConnected = false
@@ -69,8 +69,8 @@ struct OllamaModelSelectionView: View {
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 0, trailing: 20))
 
-                    ForEach(models, id: \.self) { model in
-                        Button { select(model) } label: { row(model) }
+                    ForEach(models) { model in
+                        Button { select(model.name) } label: { row(model) }
                     }
                 } header: {
                     Text("Models")
@@ -88,15 +88,27 @@ struct OllamaModelSelectionView: View {
         }
     }
 
-    private func row(_ model: String) -> some View {
-        let isSelected = viewModel.settings.selectedModel == model
+    private func row(_ model: OllamaModelInfo) -> some View {
+        let isSelected = viewModel.settings.selectedModel == model.name
             && viewModel.settings.engine == .ollama
 
-        return HStack {
-            Text(model)
-                .font(.headline)
-                .fontWeight(isSelected ? .bold : .regular)
-                .foregroundStyle(isSelected ? Theme.accent : .primary)
+        return HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(model.name)
+                    .font(.headline)
+                    .fontWeight(isSelected ? .bold : .regular)
+                    .foregroundStyle(isSelected ? Theme.accent : .primary)
+
+                if model.supportsTools || model.supportsThinking || model.supportsVision || model.parameterSize != nil || model.quantization != nil {
+                    HStack(spacing: 4) {
+                        if model.supportsTools { Badge("Tools", color: .blue) }
+                        if model.supportsThinking { Badge("Thinking", color: .indigo) }
+                        if model.supportsVision { Badge("Vision", color: .purple) }
+                        if let size = model.parameterSize { Badge(size, color: .orange) }
+                        if let quant = model.quantization { Badge(quant, color: .secondary) }
+                    }
+                }
+            }
             Spacer()
             if isSelected {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
@@ -115,7 +127,7 @@ struct OllamaModelSelectionView: View {
         isConnecting = true
         errorMessage = nil
         do {
-            models = try await OllamaService.fetchModels(host: host)
+            models = try await OllamaService.fetchModelDetails(host: host)
         } catch {
             // The saved selection is left alone: a transient failure must not discard it.
             models = []

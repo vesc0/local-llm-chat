@@ -5,11 +5,14 @@ enum MarkdownInline {
     /// approximated in Unicode first.
     static func render(_ source: String) -> AttributedString {
         let text = TeX.substitute(in: source)
-        let parsed = try? AttributedString(markdown: text, options: .init(
+        var parsed = (try? AttributedString(markdown: text, options: .init(
             interpretedSyntax: .inlineOnlyPreservingWhitespace,
             failurePolicy: .returnPartiallyParsedIfPossible
-        ))
-        return parsed ?? AttributedString(text)
+        ))) ?? AttributedString(text)
+        for run in parsed.runs where run.link != nil {
+            parsed[run.range].underlineStyle = .single
+        }
+        return parsed
     }
 }
 

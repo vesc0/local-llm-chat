@@ -8,6 +8,7 @@ struct ChatInputView: View {
     @State private var photoItem: PhotosPickerItem?
     @State private var showPhotoPicker = false
     @State private var showDocumentPicker = false
+    @State private var showToolsPopover = false
 
     private var canSend: Bool {
         !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -20,6 +21,7 @@ struct ChatInputView: View {
 
             HStack(alignment: .bottom, spacing: 8) {
                 attachMenu
+                toolsMenu
                 composer
             }
             .padding(.horizontal, 12)
@@ -91,6 +93,68 @@ struct ChatInputView: View {
         }
         .accessibilityLabel("Add attachment")
         .padding(.bottom, 2)
+    }
+
+    private var toolsMenu: some View {
+        Button {
+            showToolsPopover.toggle()
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 36, height: 36)
+                .background(.ultraThinMaterial, in: .circle)
+        }
+        .accessibilityLabel("Tools and options")
+        .padding(.bottom, 2)
+        .popover(isPresented: $showToolsPopover, arrowEdge: .bottom) {
+            VStack(spacing: 0) {
+                toolToggleRow("Web Search", icon: "globe", isOn: $viewModel.toolOptions.webSearch)
+                Divider().padding(.leading, 40)
+                toolToggleRow("Date & Time", icon: "clock", isOn: $viewModel.toolOptions.dateTime)
+                Divider().padding(.leading, 40)
+                toolToggleRow("Math", icon: "function", isOn: $viewModel.toolOptions.calculator)
+                Divider().padding(.leading, 40)
+                toolToggleRow("Thinking", icon: "brain", isOn: $viewModel.toolOptions.thinking)
+            }
+            .frame(width: 240)
+            .padding(.vertical, 4)
+            .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    private func toolToggleRow(_ title: String, icon: String, isOn: Binding<Bool>) -> some View {
+        let enabled = isOn.wrappedValue
+        return Button {
+            withAnimation(.easeInOut(duration: 0.15)) {
+                isOn.wrappedValue.toggle()
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(enabled ? Theme.accent : .secondary.opacity(0.6))
+                    .frame(width: 20)
+                Text(title)
+                    .font(.subheadline.weight(enabled ? .medium : .regular))
+                    .foregroundStyle(enabled ? .primary : .secondary)
+                Spacer()
+                Capsule()
+                    .fill(enabled ? Theme.accent : Color.secondary.opacity(0.28))
+                    .frame(width: 36, height: 22)
+                    .overlay(alignment: enabled ? .trailing : .leading) {
+                        Circle()
+                            .fill(.white)
+                            .shadow(color: .black.opacity(0.15), radius: 1, y: 1)
+                            .frame(width: 18, height: 18)
+                            .padding(2)
+                    }
+            }
+            .contentShape(Rectangle())
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        }
+        .buttonStyle(.plain)
     }
 
     private var composer: some View {

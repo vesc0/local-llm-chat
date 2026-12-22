@@ -61,6 +61,7 @@ fun App(viewModel: ChatViewModel) {
     NavHost(navController, startDestination = "chat") {
         composable("chat") { MainScreen(viewModel) { navController.navigate("settings") } }
         composable("settings") { SettingsScreen(viewModel, { navController.navigate(it) }, back) }
+        composable("agent") { AgentSettingsScreen(viewModel, back) }
         composable("ollama") { OllamaModelsScreen(viewModel, back) }
         composable("models") { LocalModelsScreen(viewModel, back) }
         composable("images") { ImagesScreen(viewModel, back) }
@@ -270,6 +271,20 @@ fun <T> SegmentedControl(
             }
         }
     }
+}
+
+@Composable
+fun ModelBadge(text: String, color: Color) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+        color = color,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(color.copy(alpha = 0.14f))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
 }
 
 @Composable

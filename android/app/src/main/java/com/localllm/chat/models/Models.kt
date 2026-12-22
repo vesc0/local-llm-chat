@@ -29,6 +29,18 @@ data class Attachment(
 )
 
 @Serializable
+data class ToolCallRecord(
+    val id: String = newId(),
+    val name: String,
+    val summary: String,
+    val arguments: String,
+    val result: String? = null,
+    val isError: Boolean = false,
+) {
+    val isRunning: Boolean get() = result == null
+}
+
+@Serializable
 data class Message(
     val id: String = newId(),
     val role: Role,
@@ -39,6 +51,7 @@ data class Message(
     val thoughtMillis: Long? = null,
     val errorMessage: String? = null,
     val attachments: List<Attachment> = emptyList(),
+    val toolCalls: List<ToolCallRecord> = emptyList(),
 )
 
 /** The text sent to a model: the typed content followed by any attached documents. */
@@ -73,12 +86,24 @@ enum class InferenceEngine(val label: String) {
 }
 
 @Serializable
+enum class WebSearchProvider(val label: String) {
+    DuckDuckGo("DuckDuckGo"),
+    SearXNG("SearXNG"),
+    Tavily("Tavily"),
+    Brave("Brave"),
+}
+
+@Serializable
 data class AppSettings(
     val ollamaHost: String = "",
     val selectedModel: String = "",
     val localModel: String = "",
     val engine: InferenceEngine = InferenceEngine.LiteRt,
     val themeMode: ThemeMode = ThemeMode.Auto,
+    val systemPrompt: String = "",
+    val webSearchProvider: WebSearchProvider = WebSearchProvider.DuckDuckGo,
+    val searxngUrl: String = "",
+    val webSearchApiKey: String = "",
 ) {
     /** The active model's short name, without its Hugging Face namespace. */
     val activeModelName: String?

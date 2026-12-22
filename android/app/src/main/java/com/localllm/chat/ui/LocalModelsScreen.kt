@@ -194,15 +194,11 @@ fun LocalModelsScreen(viewModel: ChatViewModel, onBack: () -> Unit) {
                                 color = colors.onSurfaceVariant,
                             )
                             Spacer(Modifier.height(4.dp))
-                            Text(
-                                "${size(model.sizeBytes)} on disk",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                color = appColors.badgeBlue,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(appColors.badgeBlue.copy(alpha = 0.14f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                ModelBadge("Text", colors.onSurfaceVariant)
+                                model.parameterCount?.let { ModelBadge("$it params", androidx.compose.ui.graphics.Color(0xFFFF9500)) }
+                                ModelBadge("${size(model.sizeBytes)} on disk", appColors.badgeBlue)
+                            }
                         }
                     }
                 }

@@ -17,12 +17,15 @@ import com.localllm.chat.models.Message
 import com.localllm.chat.models.Role
 import com.localllm.chat.models.ThoughtParser
 import com.localllm.chat.services.AttachmentStore
+import com.localllm.chat.services.ChatEvent
 import com.localllm.chat.services.ChatService
 import com.localllm.chat.services.ConversationStore
 import com.localllm.chat.services.FileStore
 import com.localllm.chat.services.LocalModel
 import com.localllm.chat.services.ModelManager
 import com.localllm.chat.services.TAG
+import com.localllm.chat.services.ToolOptions
+import com.localllm.chat.services.ToolRegistry
 import com.localllm.chat.services.generate
 import com.localllm.chat.services.makeChatService
 import kotlinx.coroutines.CancellationException
@@ -46,6 +49,7 @@ class ChatViewModel(
     var pendingAttachments by mutableStateOf(emptyList<Attachment>())
         private set
     var activeId by mutableStateOf<String?>(null)
+    var toolOptions by mutableStateOf(ToolOptions())
     var settings by mutableStateOf(store.loadSettings())
         private set
 
@@ -155,9 +159,11 @@ class ChatViewModel(
         generatingIds += conversation.id
         persist()
 
-        val settings = settings
+        val currentSettings = settings
+        val options = toolOptions
+        val requestHistory = withSystemPrompt(history, currentSettings, options.webSearch)
         tasks[conversation.id] = viewModelScope.launch {
-            respond(history, conversation.id, reply.id, settings, isFirstExchange)
+            respond(requestHistory, conversation.id, reply.id, currentSettings, options, isFirstExchange)
         }
     }
 
@@ -170,11 +176,27 @@ class ChatViewModel(
         conversationId: String,
         messageId: String,
         settings: AppSettings,
+        options: ToolOptions,
         retitleAfterwards: Boolean,
     ) {
         try {
             val service = makeService(settings)
-            service.stream(history).collect { append(it, messageId, conversationId) }
+            val tools = ToolRegistry.activeTools(settings, options)
+            service.streamWithTools(history, tools, thinkingEnabled = options.thinking).collect { event ->
+                when (event) {
+                    is ChatEvent.Text -> append(event.token, messageId, conversationId)
+                    is ChatEvent.ToolStarted -> updateMessage(conversationId, messageId) { message ->
+                        message.copy(toolCalls = message.toolCalls + event.record)
+                    }
+                    is ChatEvent.ToolFinished -> updateMessage(conversationId, messageId) { message ->
+                        message.copy(
+                            toolCalls = message.toolCalls.map { call ->
+                                if (call.id == event.id) call.copy(result = event.result, isError = event.isError) else call
+                            },
+                        )
+                    }
+                }
+            }
             updateMessage(conversationId, messageId) { it.copy(isStreaming = false) }
             if (retitleAfterwards) retitle(conversationId, service)
         } catch (e: CancellationException) {
@@ -241,6 +263,18 @@ class ChatViewModel(
                     makeChatService(it, attachments, models, app.cacheDir)
                 }
             }
+        }
+
+        fun withSystemPrompt(messages: List<Message>, settings: AppSettings, webEnabled: Boolean): List<Message> {
+            val parts = buildList {
+                val custom = settings.systemPrompt.trim()
+                if (custom.isNotEmpty()) add(custom)
+                if (webEnabled) {
+                    add("You have access to web_search and fetch_webpage tools for up-to-date information. Cite sources when you use them.")
+                }
+            }
+            if (parts.isEmpty()) return messages
+            return listOf(Message(role = Role.System, content = parts.joinToString("\n\n"))) + messages
         }
 
         private fun provisionalTitle(text: String) = when {

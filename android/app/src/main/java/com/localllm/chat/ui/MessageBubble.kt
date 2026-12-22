@@ -29,9 +29,15 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -62,6 +68,7 @@ import com.localllm.chat.models.Message
 import com.localllm.chat.models.Role
 import com.localllm.chat.models.TeX
 import com.localllm.chat.models.ThoughtParser
+import com.localllm.chat.models.ToolCallRecord
 import com.localllm.chat.services.AttachmentStore
 import com.localllm.chat.ui.theme.AppTheme
 import com.mikepenz.markdown.compose.LocalMarkdownColors
@@ -119,12 +126,17 @@ fun MessageBubble(message: Message, attachments: AttachmentStore) {
                     Modifier.padding(vertical = 2.dp)
                 },
             ) {
-                if (message.isStreaming && message.content.isEmpty()) TypingIndicator()
+                if (message.isStreaming && message.content.isEmpty() && message.toolCalls.isEmpty()) TypingIndicator()
                 if (message.attachments.isNotEmpty()) {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         message.attachments.forEach {
                             AttachmentThumbnail(it, attachments, if (it.type == AttachmentType.Image) 150.dp else 64.dp)
                         }
+                    }
+                }
+                if (message.toolCalls.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        message.toolCalls.forEach { ToolCallPill(it) }
                     }
                 }
                 parsed.thought?.let { ThoughtSection(it, message, hasAnswer = parsed.answer.isNotEmpty()) }
@@ -336,6 +348,77 @@ private fun TypingIndicator() {
                     }
                     .background(MaterialTheme.colorScheme.onSurface, CircleShape),
             )
+        }
+    }
+}
+
+@Composable
+private fun ToolCallPill(record: ToolCallRecord) {
+    var isExpanded by rememberSaveable(record.id) { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val icon = when (record.name) {
+        "web_search" -> Icons.Outlined.Search
+        "fetch_webpage" -> Icons.Outlined.Language
+        "get_current_datetime" -> Icons.Outlined.Schedule
+        "calculate" -> Icons.Outlined.Calculate
+        else -> Icons.Outlined.Build
+    }
+
+    Column(
+        Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.onSurface.copy(alpha = 0.06f))
+            .clickable { isExpanded = !isExpanded }
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .animateContentSize(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (record.isRunning) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = colors.primary)
+            } else {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = if (record.isError) colors.error else colors.primary,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+            Text(
+                record.summary,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium, fontSize = 13.sp),
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Icon(
+                if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = null,
+                tint = colors.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        if (isExpanded) {
+            Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (record.arguments.isNotEmpty()) {
+                    Text(
+                        record.arguments,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+                record.result?.takeIf { it.isNotEmpty() }?.let { result ->
+                    SelectionContainer {
+                        Text(
+                            if (result.length > 600) result.take(600) + "…" else result,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (record.isError) colors.error else colors.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
         }
     }
 }

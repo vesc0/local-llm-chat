@@ -45,6 +45,17 @@ struct Attachment: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+struct ToolCallRecord: Identifiable, Codable, Equatable, Sendable {
+    var id: String = UUID().uuidString
+    var name: String
+    var summary: String
+    var arguments: String
+    var result: String? = nil
+    var isError: Bool = false
+
+    var isRunning: Bool { result == nil }
+}
+
 struct Message: Identifiable, Codable, Equatable, Sendable {
     var id: String = UUID().uuidString
     var role: MessageRole
@@ -55,6 +66,7 @@ struct Message: Identifiable, Codable, Equatable, Sendable {
     var thoughtTime: TimeInterval? = nil
     var errorMessage: String? = nil
     var attachments: [Attachment]? = nil
+    var toolCalls: [ToolCallRecord]? = nil
 }
 
 struct Conversation: Identifiable, Codable, Equatable, Sendable {
@@ -88,6 +100,15 @@ enum InferenceEngine: String, Codable, CaseIterable, Sendable {
     }
 }
 
+enum WebSearchProvider: String, Codable, CaseIterable, Sendable {
+    case duckDuckGo = "DuckDuckGo"
+    case searxng = "SearXNG"
+    case tavily = "Tavily"
+    case brave = "Brave"
+
+    var label: String { rawValue }
+}
+
 extension AppSettings {
     /// The active model's short name, without its Hugging Face namespace.
     /// `nil` when no model is selected.
@@ -108,4 +129,48 @@ struct AppSettings: Codable, Equatable, Sendable {
     var localModelName: String = ""
     var engine: InferenceEngine = .mlx
     var themeMode: ThemeMode = .auto
+    var systemPrompt: String = ""
+    var webSearchProvider: WebSearchProvider = .duckDuckGo
+    var searxngUrl: String = ""
+    var webSearchApiKey: String = ""
+
+    private enum CodingKeys: String, CodingKey {
+        case ollamaHost, selectedModel, localModelName, engine, themeMode
+        case systemPrompt, webSearchProvider, searxngUrl, webSearchApiKey
+    }
+
+    init(
+        ollamaHost: String = "",
+        selectedModel: String = "",
+        localModelName: String = "",
+        engine: InferenceEngine = .mlx,
+        themeMode: ThemeMode = .auto,
+        systemPrompt: String = "",
+        webSearchProvider: WebSearchProvider = .duckDuckGo,
+        searxngUrl: String = "",
+        webSearchApiKey: String = ""
+    ) {
+        self.ollamaHost = ollamaHost
+        self.selectedModel = selectedModel
+        self.localModelName = localModelName
+        self.engine = engine
+        self.themeMode = themeMode
+        self.systemPrompt = systemPrompt
+        self.webSearchProvider = webSearchProvider
+        self.searxngUrl = searxngUrl
+        self.webSearchApiKey = webSearchApiKey
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ollamaHost = try c.decodeIfPresent(String.self, forKey: .ollamaHost) ?? ""
+        selectedModel = try c.decodeIfPresent(String.self, forKey: .selectedModel) ?? ""
+        localModelName = try c.decodeIfPresent(String.self, forKey: .localModelName) ?? ""
+        engine = try c.decodeIfPresent(InferenceEngine.self, forKey: .engine) ?? .mlx
+        themeMode = try c.decodeIfPresent(ThemeMode.self, forKey: .themeMode) ?? .auto
+        systemPrompt = try c.decodeIfPresent(String.self, forKey: .systemPrompt) ?? ""
+        webSearchProvider = try c.decodeIfPresent(WebSearchProvider.self, forKey: .webSearchProvider) ?? .duckDuckGo
+        searxngUrl = try c.decodeIfPresent(String.self, forKey: .searxngUrl) ?? ""
+        webSearchApiKey = try c.decodeIfPresent(String.self, forKey: .webSearchApiKey) ?? ""
+    }
 }

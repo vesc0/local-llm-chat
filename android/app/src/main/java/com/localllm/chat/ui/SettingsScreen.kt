@@ -23,6 +23,7 @@ import kotlinx.coroutines.CancellationException
 @Composable
 fun SettingsScreen(viewModel: ChatViewModel, onNavigate: (String) -> Unit, onBack: () -> Unit) {
     val settings = viewModel.settings
+    val colors = MaterialTheme.colorScheme
     var confirmingClear by remember { mutableStateOf(false) }
     var nanoReason by remember { mutableStateOf<String?>(null) }
 
@@ -57,17 +58,17 @@ fun SettingsScreen(viewModel: ChatViewModel, onNavigate: (String) -> Unit, onBac
                             true -> Text(
                                 settings.activeModelName.orEmpty(),
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.primary,
+                                color = colors.primary,
                             )
                             false -> Text(
                                 "None",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.error,
+                                color = colors.error,
                             )
                         }
                     },
                 ) {
-                    Text("Active Model", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                    Text("Active Model", style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
                 }
 
                 when (settings.engine) {
@@ -85,11 +86,17 @@ fun SettingsScreen(viewModel: ChatViewModel, onNavigate: (String) -> Unit, onBac
                             Text(
                                 reason,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = colors.onSurfaceVariant,
                             )
                         }
                     }
                 }
+            }
+        }
+
+        item {
+            FormSection("Assistant") {
+                NavigationRow("Tools & Instructions") { onNavigate("agent") }
             }
         }
 
@@ -101,7 +108,7 @@ fun SettingsScreen(viewModel: ChatViewModel, onNavigate: (String) -> Unit, onBac
                     Text(
                         "Delete All Downloaded Models",
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.error,
+                        color = colors.error,
                     )
                 }
             }

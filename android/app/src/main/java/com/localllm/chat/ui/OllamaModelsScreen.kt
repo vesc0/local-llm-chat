@@ -1,6 +1,9 @@
 package com.localllm.chat.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,31 +26,36 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.localllm.chat.models.InferenceEngine
+import com.localllm.chat.services.OllamaModelInfo
 import com.localllm.chat.services.OllamaService
+import com.localllm.chat.ui.theme.AppTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OllamaModelsScreen(viewModel: ChatViewModel, onBack: () -> Unit) {
     val settings = viewModel.settings
-    var models by remember { mutableStateOf<List<String>?>(null) }
+    var models by remember { mutableStateOf<List<OllamaModelInfo>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var isConnecting by remember { mutableStateOf(false) }
     val canConnect = settings.ollamaHost.isNotBlank() && !isConnecting
     val colors = MaterialTheme.colorScheme
+    val appColors = AppTheme.colors
 
     val scope = rememberCoroutineScope()
     fun connect() = scope.launch {
         isConnecting = true
         error = null
         try {
-            models = OllamaService.fetchModels(viewModel.settings.ollamaHost)
+            models = OllamaService.fetchModelDetails(viewModel.settings.ollamaHost)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -150,10 +158,10 @@ fun OllamaModelsScreen(viewModel: ChatViewModel, onBack: () -> Unit) {
                     } else {
                         availableModels.forEachIndexed { index, model ->
                             if (index > 0) FormDivider()
-                            val isSelected = model == settings.selectedModel && settings.engine == InferenceEngine.Ollama
+                            val isSelected = model.name == settings.selectedModel && settings.engine == InferenceEngine.Ollama
                             FormRow(
                                 onClick = {
-                                    viewModel.updateSettings { it.copy(selectedModel = model, engine = InferenceEngine.Ollama) }
+                                    viewModel.updateSettings { it.copy(selectedModel = model.name, engine = InferenceEngine.Ollama) }
                                     onBack()
                                 },
                                 trailing = {
@@ -168,12 +176,27 @@ fun OllamaModelsScreen(viewModel: ChatViewModel, onBack: () -> Unit) {
                                 },
                             ) {
                                 Text(
-                                    model,
+                                    model.name,
                                     style = MaterialTheme.typography.bodyLarge.copy(
                                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                     ),
                                     color = if (isSelected) colors.primary else colors.onSurface,
                                 )
+                                val hasBadges = model.supportsTools || model.supportsThinking || model.supportsVision ||
+                                    model.parameterSize != null || model.quantization != null
+                                if (hasBadges) {
+                                    Spacer(Modifier.height(4.dp))
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        if (model.supportsTools) ModelBadge("Tools", appColors.badgeBlue)
+                                        if (model.supportsThinking) ModelBadge("Thinking", Color(0xFF5856D6))
+                                        if (model.supportsVision) ModelBadge("Vision", Color(0xFFAF52DE))
+                                        model.parameterSize?.let { ModelBadge(it, Color(0xFFFF9500)) }
+                                        model.quantization?.let { ModelBadge(it, colors.onSurfaceVariant) }
+                                    }
+                                }
                             }
                         }
                     }

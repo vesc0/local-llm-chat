@@ -23,6 +23,8 @@ data class LocalModel(val repoId: String, val file: File) {
     val name get() = repoId.substringAfter('/')
     val namespace get() = repoId.substringBefore('/')
     val sizeBytes get() = file.length()
+    val parameterCount: String?
+        get() = Regex("""(\d+(?:\.\d+)?)[bB]\b""").find(repoId)?.groupValues?.getOrNull(1)?.let { "${it}B" }
 }
 
 /** Downloads `.litertlm` models from Hugging Face and manages them on disk. */

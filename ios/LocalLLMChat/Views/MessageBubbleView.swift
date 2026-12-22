@@ -37,7 +37,8 @@ struct MessageBubbleView: View, Equatable {
 
     @ViewBuilder
     private var bubble: some View {
-        if message.isStreaming && message.content.isEmpty {
+        let hasTools = !(message.toolCalls ?? []).isEmpty
+        if message.isStreaming && message.content.isEmpty && !hasTools {
             TypingIndicator()
                 .padding(.vertical, 10)
                 .accessibilityLabel("Generating response")
@@ -48,12 +49,20 @@ struct MessageBubbleView: View, Equatable {
                 if let attachments = message.attachments, !attachments.isEmpty {
                     AttachmentStrip(attachments: attachments)
                 }
+                if let toolCalls = message.toolCalls, !toolCalls.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(toolCalls) { call in
+                            ToolCallPill(record: call)
+                        }
+                    }
+                }
                 if let thought = parsed.thought {
                     thoughtSection(thought, hasAnswer: !parsed.answer.isEmpty)
                 }
                 if !parsed.answer.isEmpty {
                     MarkdownText(text: parsed.answer)
                         .foregroundStyle(isUser ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                        .tint(isUser ? .white : Theme.accent)
                 }
                 if message.isCancelled {
                     Text("(cancelled)").font(.subheadline).foregroundStyle(.red)
@@ -277,5 +286,56 @@ private struct ThinkingLabel: View {
         .opacity(isGlowing ? 1 : 0.7)
         .animation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true), value: isGlowing)
         .onAppear { isGlowing = true }
+    }
+}
+
+private struct ToolCallPill: View {
+    let record: ToolCallRecord
+    @State private var isExpanded = false
+
+    private var iconName: String {
+        switch record.name {
+        case "web_search": "magnifyingglass"
+        case "fetch_webpage": "globe"
+        case "get_current_datetime": "clock"
+        case "calculate": "function"
+        default: "wrench"
+        }
+    }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $isExpanded) {
+            VStack(alignment: .leading, spacing: 6) {
+                if !record.arguments.isEmpty {
+                    Text(record.arguments)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+                if let result = record.result, !result.isEmpty {
+                    Text(result.count > 600 ? String(result.prefix(600)) + "…" : result)
+                        .font(.caption)
+                        .foregroundStyle(record.isError ? .red : .secondary)
+                        .textSelection(.enabled)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 4)
+        } label: {
+            HStack(spacing: 6) {
+                if record.isRunning {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: iconName)
+                        .foregroundStyle(record.isError ? .red : Theme.accent)
+                }
+                Text(record.summary)
+                    .lineLimit(1)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+        .padding(.horizontal, 10)
+        .background(.secondary.opacity(0.1), in: .rect(cornerRadius: 8))
     }
 }

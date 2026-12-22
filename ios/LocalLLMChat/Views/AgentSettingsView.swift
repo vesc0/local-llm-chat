@@ -1,0 +1,59 @@
+import SwiftUI
+
+struct AgentSettingsView: View {
+    @EnvironmentObject private var viewModel: ChatViewModel
+
+    var body: some View {
+        Form {
+            Section {
+                TextField(
+                    "Optional instructions sent with every chat…",
+                    text: $viewModel.settings.systemPrompt,
+                    axis: .vertical
+                )
+                .lineLimit(3...6)
+            } header: {
+                Text("Custom Instructions")
+            } footer: {
+                Text("Guides how the assistant responds (tone, language, formatting).")
+            }
+
+            Section {
+                Picker("Provider", selection: $viewModel.settings.webSearchProvider) {
+                    ForEach(WebSearchProvider.allCases, id: \.self) { provider in
+                        Text(provider.label).tag(provider)
+                    }
+                }
+
+                switch viewModel.settings.webSearchProvider {
+                case .duckDuckGo:
+                    EmptyView()
+                case .searxng:
+                    TextField("http://192.168.1.10:8080", text: $viewModel.settings.searxngUrl)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                case .tavily, .brave:
+                    SecureField("API Key", text: $viewModel.settings.webSearchApiKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+            } header: {
+                Text("Web Search")
+            } footer: {
+                switch viewModel.settings.webSearchProvider {
+                case .duckDuckGo:
+                    Text("Works out of the box with no API key. Enable Web Search from the Tools menu in chat.")
+                case .searxng:
+                    Text("Enter the base URL of your self-hosted SearXNG instance with JSON format enabled.")
+                case .tavily:
+                    Text("Uses Tavily Search API (tavily.com).")
+                case .brave:
+                    Text("Uses Brave Search API (api.search.brave.com).")
+                }
+            }
+        }
+        .navigationTitle("Tools & Instructions")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}

@@ -4,6 +4,7 @@ import com.localllm.chat.models.AppSettings
 import com.localllm.chat.models.InferenceEngine
 import com.localllm.chat.models.Message
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -11,6 +12,12 @@ import java.util.concurrent.TimeUnit
 /** A backend capable of continuing a conversation, one token at a time. */
 fun interface ChatService {
     fun stream(messages: List<Message>): Flow<String>
+
+    fun streamWithTools(
+        messages: List<Message>,
+        tools: List<AgentTool>,
+        thinkingEnabled: Boolean = true,
+    ): Flow<ChatEvent> = stream(messages).map { ChatEvent.Text(it) }
 }
 
 /** Collects a full response. Used for non-interactive work such as titling. */

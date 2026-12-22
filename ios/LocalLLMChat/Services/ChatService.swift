@@ -9,9 +9,26 @@ extension Logger {
 /// A backend capable of continuing a conversation, one token at a time.
 protocol ChatService: Sendable {
     func stream(_ messages: [Message]) -> AsyncThrowingStream<String, any Error>
+    func stream(_ messages: [Message], tools: [any AgentTool], thinkingEnabled: Bool) -> AsyncThrowingStream<ChatEvent, any Error>
 }
 
 extension ChatService {
+    func stream(_ messages: [Message], tools: [any AgentTool], thinkingEnabled: Bool = true) -> AsyncThrowingStream<ChatEvent, any Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    for try await token in stream(messages) {
+                        continuation.yield(.text(token))
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     /// Collects a full response. Used for non-interactive work such as titling.
     func generate(_ messages: [Message]) async throws -> String {
         var output = ""

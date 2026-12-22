@@ -28,10 +28,16 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +71,7 @@ import kotlinx.coroutines.withContext
 fun ChatInput(viewModel: ChatViewModel, modifier: Modifier = Modifier) {
     var text by rememberSaveable { mutableStateOf("") }
     var showMenu by remember { mutableStateOf(false) }
+    var showToolsMenu by remember { mutableStateOf(false) }
     val canSend = text.isNotBlank() || viewModel.pendingAttachments.isNotEmpty()
     val appColors = AppTheme.colors
     val colors = MaterialTheme.colorScheme
@@ -199,6 +206,68 @@ fun ChatInput(viewModel: ChatViewModel, modifier: Modifier = Modifier) {
                 }
             }
 
+            Box(Modifier.padding(bottom = 2.dp)) {
+                val options = viewModel.toolOptions
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(appColors.pillSurface)
+                        .border(0.5.dp, appColors.pillBorder, CircleShape)
+                        .clickable {
+                            showMenu = false
+                            showToolsMenu = !showToolsMenu
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Outlined.Tune,
+                        contentDescription = "Tools and options",
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                if (showToolsMenu) {
+                    val yOffsetPx = -with(LocalDensity.current) { 52.dp.roundToPx() }
+                    Popup(
+                        alignment = Alignment.BottomStart,
+                        offset = IntOffset(0, yOffsetPx),
+                        onDismissRequest = { showToolsMenu = false },
+                        properties = PopupProperties(
+                            focusable = false,
+                            dismissOnBackPress = true,
+                            dismissOnClickOutside = true,
+                        ),
+                    ) {
+                        Surface(
+                            color = appColors.cardSurface,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(0.5.dp, appColors.pillBorder),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier.width(232.dp),
+                        ) {
+                            Column {
+                                ToolToggleRow("Web Search", Icons.Outlined.Language, options.webSearch) {
+                                    viewModel.toolOptions = options.copy(webSearch = !options.webSearch)
+                                }
+                                HorizontalDivider(thickness = 0.5.dp, color = appColors.separator)
+                                ToolToggleRow("Date & Time", Icons.Outlined.Schedule, options.dateTime) {
+                                    viewModel.toolOptions = options.copy(dateTime = !options.dateTime)
+                                }
+                                HorizontalDivider(thickness = 0.5.dp, color = appColors.separator)
+                                ToolToggleRow("Math", Icons.Outlined.Calculate, options.calculator) {
+                                    viewModel.toolOptions = options.copy(calculator = !options.calculator)
+                                }
+                                HorizontalDivider(thickness = 0.5.dp, color = appColors.separator)
+                                ToolToggleRow("Thinking", Icons.Outlined.Psychology, options.thinking) {
+                                    viewModel.toolOptions = options.copy(thinking = !options.thinking)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -272,6 +341,52 @@ fun ChatInput(viewModel: ChatViewModel, modifier: Modifier = Modifier) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ToolToggleRow(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    enabled: Boolean,
+    onToggle: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (enabled) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier.size(19.dp),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (enabled) colors.onSurface else colors.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            modifier = Modifier
+                .size(width = 36.dp, height = 22.dp)
+                .clip(CircleShape)
+                .background(if (enabled) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.28f))
+                .padding(2.dp),
+            contentAlignment = if (enabled) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(Color.White),
+            )
         }
     }
 }
