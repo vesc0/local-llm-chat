@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -30,8 +32,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -49,8 +50,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.localllm.chat.ui.theme.AppTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -123,44 +128,74 @@ fun ChatInput(viewModel: ChatViewModel, modifier: Modifier = Modifier) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(Modifier.padding(bottom = 2.dp)) {
-                Surface(
-                    onClick = { showMenu = true },
-                    shape = CircleShape,
-                    color = appColors.pillSurface,
-                    border = BorderStroke(0.5.dp, appColors.pillBorder),
-                    modifier = Modifier.size(36.dp),
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(appColors.pillSurface)
+                        .border(0.5.dp, appColors.pillBorder, CircleShape)
+                        .clickable { showMenu = !showMenu },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Default.Add,
-                            contentDescription = "Add attachment",
-                            tint = colors.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+                    Icon(
+                        Icons.Default.Add,
+                        contentDescription = "Add attachment",
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
-                DropdownMenu(
-                    expanded = showMenu,
-                    onDismissRequest = { showMenu = false },
-                    containerColor = appColors.cardSurface,
-                    shape = RoundedCornerShape(14.dp),
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("Photo Library") },
-                        leadingIcon = { Icon(Icons.Outlined.Image, null) },
-                        onClick = {
-                            showMenu = false
-                            pickImage.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Choose File") },
-                        leadingIcon = { Icon(Icons.Outlined.Description, null) },
-                        onClick = {
-                            showMenu = false
-                            pickDocument.launch(arrayOf("application/pdf", "text/*"))
-                        },
-                    )
+                if (showMenu) {
+                    val yOffsetPx = -with(LocalDensity.current) { 52.dp.roundToPx() }
+                    Popup(
+                        alignment = Alignment.BottomStart,
+                        offset = IntOffset(0, yOffsetPx),
+                        onDismissRequest = { showMenu = false },
+                        properties = PopupProperties(
+                            focusable = false,
+                            dismissOnBackPress = true,
+                            dismissOnClickOutside = true,
+                        ),
+                    ) {
+                        Surface(
+                            color = appColors.cardSurface,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(0.5.dp, appColors.pillBorder),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier.width(188.dp),
+                        ) {
+                            Column {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            showMenu = false
+                                            pickImage.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Outlined.Image, null, tint = colors.onSurface, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Text("Photo Library", style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+                                }
+                                HorizontalDivider(thickness = 0.5.dp, color = appColors.separator)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            showMenu = false
+                                            pickDocument.launch(arrayOf("application/pdf", "text/*"))
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Outlined.Description, null, tint = colors.onSurface, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Text("Choose File", style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

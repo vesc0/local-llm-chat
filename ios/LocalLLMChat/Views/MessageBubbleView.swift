@@ -1,10 +1,14 @@
 import SwiftUI
 
-struct MessageBubbleView: View {
+struct MessageBubbleView: View, Equatable {
     let message: Message
 
     @State private var isCopied = false
     @State private var isThoughtExpanded = false
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.message == rhs.message
+    }
 
     private var isUser: Bool { message.role == .user }
 

@@ -124,6 +124,17 @@ class ChatViewModelTest {
         viewModel.renameConversation(id, " Renamed ")
         assertEquals("Renamed", viewModel.activeConversation?.title)
     }
+
+    @Test
+    fun createConversationReusesExistingEmptyChat() {
+        val viewModel = viewModel(tokens())
+        viewModel.createConversation()
+        val firstId = viewModel.activeId
+
+        viewModel.createConversation()
+        assertEquals(1, viewModel.conversations.size)
+        assertEquals(firstId, viewModel.activeId)
+    }
 }
 
 class MemoryStore : ConversationStore {

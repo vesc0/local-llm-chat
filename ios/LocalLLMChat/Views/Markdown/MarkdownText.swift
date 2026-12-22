@@ -91,38 +91,53 @@ private struct ListView: View {
 private struct TableView: View {
     let table: TableBlock
 
-    var body: some View {
-        Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 8) {
-            GridRow {
-                ForEach(Array(table.headers.enumerated()), id: \.offset) { column, header in
-                    cell(header, column: column).fontWeight(.semibold)
-                }
-            }
-            Divider().gridCellUnsizedAxes(.horizontal)
+    private var columnWidths: [CGFloat] {
+        table.headers.indices.map { col in
+            let maxChars = ([table.headers[col]] + table.rows.map { col < $0.count ? $0[col] : "" })
+                .map(\.count)
+                .max() ?? 0
+            return min(max(CGFloat(maxChars) * 8.5 + 12, 72), 200)
+        }
+    }
 
-            ForEach(Array(table.rows.enumerated()), id: \.offset) { index, row in
-                GridRow {
-                    ForEach(Array(row.enumerated()), id: \.offset) { column, value in
-                        cell(value, column: column)
+    var body: some View {
+        let widths = columnWidths
+        ScrollView(.horizontal, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                rowView(table.headers, widths: widths, isHeader: true)
+                Rectangle()
+                    .fill(Color.secondary.opacity(0.35))
+                    .frame(height: 0.5)
+
+                ForEach(Array(table.rows.enumerated()), id: \.offset) { index, row in
+                    rowView(row, widths: widths, isHeader: false)
+                    if index < table.rows.count - 1 {
+                        Rectangle()
+                            .fill(Color.secondary.opacity(0.18))
+                            .frame(height: 0.5)
                     }
                 }
-                if index < table.rows.count - 1 {
-                    Divider().gridCellUnsizedAxes(.horizontal).opacity(0.4)
-                }
             }
+            .font(.callout)
         }
-        .font(.callout)
-        .padding(10)
         .overlay {
             RoundedRectangle(cornerRadius: 8).stroke(.secondary.opacity(0.3), lineWidth: 1)
         }
     }
 
-    private func cell(_ value: String, column: Int) -> some View {
-        Text(MarkdownInline.render(value))
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: alignment(column))
-            .multilineTextAlignment(textAlignment(column))
+    private func rowView(_ cells: [String], widths: [CGFloat], isHeader: Bool) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            ForEach(Array(widths.indices), id: \.self) { column in
+                let value = column < cells.count ? cells[column] : ""
+                Text(MarkdownInline.render(value))
+                    .fontWeight(isHeader ? .semibold : .regular)
+                    .textSelection(.enabled)
+                    .multilineTextAlignment(textAlignment(column))
+                    .frame(width: widths[column], alignment: alignment(column))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 
     private func alignment(_ column: Int) -> Alignment {

@@ -83,4 +83,14 @@ final class ChatViewModelTests: XCTestCase {
         viewModel.renameConversation(id: id, to: " Renamed ")
         XCTAssertEqual(viewModel.activeConversation?.title, "Renamed")
     }
+
+    func testCreateConversationReusesExistingEmptyChat() {
+        let viewModel = makeViewModel(StubChatService())
+        viewModel.createConversation()
+        let firstId = viewModel.activeConversationId
+
+        viewModel.createConversation()
+        XCTAssertEqual(viewModel.conversations.count, 1)
+        XCTAssertEqual(viewModel.activeConversationId, firstId)
+    }
 }

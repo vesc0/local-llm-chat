@@ -65,6 +65,13 @@ class ChatViewModel(
     }
 
     fun createConversation() {
+        val existing = conversations.firstOrNull { it.messages.isEmpty() }
+        if (existing != null) {
+            updateConversation(existing.id) { it.copy(updatedAt = System.currentTimeMillis()) }
+            activeId = existing.id
+            persist()
+            return
+        }
         val conversation = Conversation(title = "New Chat")
         conversations = listOf(conversation) + conversations
         activeId = conversation.id

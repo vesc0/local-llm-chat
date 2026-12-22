@@ -28,7 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -41,6 +41,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,8 +68,26 @@ fun ChatScreen(viewModel: ChatViewModel, onMenu: () -> Unit) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val appColors = AppTheme.colors
+    val isAtBottom by remember {
+        derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset <= 80 }
+    }
 
-    LaunchedEffect(conversation?.id, messages.size) { listState.animateScrollToItem(0) }
+    // Snap cleanly to the latest message when switching conversations.
+    LaunchedEffect(conversation?.id) {
+        listState.scrollToItem(0)
+    }
+
+    // Scroll to bottom when a new message is added.
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) listState.animateScrollToItem(0)
+    }
+
+    // When the user scrolls back near the bottom and releases, re-pin to offset 0 so streaming keeps following.
+    LaunchedEffect(listState.isScrollInProgress, isAtBottom) {
+        if (!listState.isScrollInProgress && isAtBottom && listState.firstVisibleItemScrollOffset > 0) {
+            listState.animateScrollToItem(0)
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -90,8 +111,20 @@ fun ChatScreen(viewModel: ChatViewModel, onMenu: () -> Unit) {
                         }
                     },
                     actions = {
-                        IconButton(onClick = { viewModel.createConversation() }) {
-                            Icon(Icons.Outlined.Edit, "New Chat", tint = MaterialTheme.colorScheme.primary)
+                        val canStartNewChat = messages.isNotEmpty()
+                        IconButton(
+                            onClick = { viewModel.createConversation() },
+                            enabled = canStartNewChat,
+                        ) {
+                            Icon(
+                                Icons.Outlined.AddComment,
+                                contentDescription = "New Chat",
+                                tint = if (canStartNewChat) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                                },
+                            )
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -144,7 +177,7 @@ fun ChatScreen(viewModel: ChatViewModel, onMenu: () -> Unit) {
                 }
             }
             AnimatedVisibility(
-                visible = listState.canScrollBackward,
+                visible = !isAtBottom && messages.isNotEmpty(),
                 enter = fadeIn() + scaleIn(),
                 exit = fadeOut() + scaleOut(),
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),

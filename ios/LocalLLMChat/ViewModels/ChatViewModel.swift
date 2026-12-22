@@ -38,6 +38,12 @@ final class ChatViewModel: ObservableObject {
     // MARK: - Conversations
 
     func createConversation() {
+        if let emptyIndex = conversations.firstIndex(where: { $0.messages.isEmpty }) {
+            conversations[emptyIndex].updatedAt = Date()
+            activeConversationId = conversations[emptyIndex].id
+            persist()
+            return
+        }
         let conversation = Conversation(title: "New Chat", messages: [], model: settings.selectedModel)
         conversations.insert(conversation, at: 0)
         activeConversationId = conversation.id

@@ -3,12 +3,42 @@ import SwiftUI
 struct ChatView: View {
     @EnvironmentObject private var viewModel: ChatViewModel
     @State private var inputText = ""
-    @State private var bottomY: CGFloat = 0
-    @State private var scrollTrigger = 0
-    @State private var viewportHeight: CGFloat = 0
 
-    /// Derived from both measurements so neither preference has to arrive first.
-    private var isAtBottom: Bool { bottomY <= viewportHeight + 50 }
+    private var canStartNewChat: Bool {
+        !(viewModel.activeConversation?.messages.isEmpty ?? true)
+    }
+
+    var body: some View {
+        Group {
+            if let conversation = viewModel.activeConversation {
+                ChatTranscriptView(conversation: conversation, inputText: $inputText)
+                    .id(conversation.id)
+            }
+        }
+        .navigationTitle(viewModel.activeConversation?.title ?? "Chat")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    viewModel.createConversation()
+                } label: {
+                    Image(systemName: "plus.bubble")
+                }
+                .disabled(!canStartNewChat)
+                .accessibilityLabel("New Chat")
+            }
+        }
+    }
+}
+
+private struct ChatTranscriptView: View {
+    let conversation: Conversation
+    @Binding var inputText: String
+
+    @State private var scrollPosition = ScrollPosition(edge: .bottom)
+    @State private var isAtBottom = true
+    @State private var shouldAutoScroll = true
+    @State private var isUserDragging = false
 
     private static let dayFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -18,107 +48,136 @@ struct ChatView: View {
         return formatter
     }()
 
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            if let conversation = viewModel.activeConversation {
-                transcript(conversation)
-            }
-
-            if !isAtBottom {
-                Button { scrollTrigger += 1 } label: {
-                    Image(systemName: "arrow.down")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 32, height: 32)
-                        .background(.ultraThinMaterial, in: .circle)
-                        .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
-                }
-                .accessibilityLabel("Scroll to latest message")
-                .padding(.bottom, 60)
-                .transition(.opacity.combined(with: .scale))
-            }
-        }
-        .animation(.easeInOut(duration: 0.2), value: isAtBottom)
-        .navigationTitle(viewModel.activeConversation?.title ?? "Chat")
-        .navigationBarTitleDisplayMode(.inline)
+    private var showScrollToBottomButton: Bool {
+        !isAtBottom && !shouldAutoScroll && !conversation.messages.isEmpty
     }
 
-    private func transcript(_ conversation: Conversation) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 16) {
-                    ForEach(Self.groupedByDay(conversation.messages), id: \.day) { group in
-                        Text(Self.dayFormatter.string(from: group.day))
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(Self.items(from: conversation.messages)) { item in
+                    switch item {
+                    case .day(let day):
+                        Text(Self.dayFormatter.string(from: day))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .padding(.vertical, 8)
-
-                        ForEach(group.messages) { message in
-                            MessageBubbleView(message: message).id(message.id)
-                        }
+                    case .message(let message):
+                        MessageBubbleView(message: message)
+                            .equatable()
+                            .padding(.bottom, message.id == conversation.messages.last?.id ? 8 : 16)
                     }
-
-                    Color.clear
-                        .frame(height: 1)
-                        .id(Self.bottomAnchor)
-                        .background(GeometryReader { geometry in
-                            Color.clear.preference(
-                                key: BottomAnchorKey.self,
-                                value: geometry.frame(in: .named(Self.space)).maxY
-                            )
-                        })
                 }
-                .padding()
-                .frame(maxWidth: .infinity, alignment: .top)
             }
-            .coordinateSpace(name: Self.space)
-            .background(GeometryReader { geometry in
-                Color.clear.preference(key: ViewportHeightKey.self, value: geometry.size.height)
-            })
-            .onPreferenceChange(ViewportHeightKey.self) { viewportHeight = $0 }
-            .onPreferenceChange(BottomAnchorKey.self) { bottomY = $0 }
-            .scrollDismissesKeyboard(.interactively)
-            .safeAreaInset(edge: .bottom) { ChatInputView(inputText: $inputText) }
-            .onChange(of: conversation.messages.count) { scrollToBottom(proxy, force: false) }
-            .onChange(of: conversation.messages.last?.content) { scrollToBottom(proxy, force: false) }
-            .onChange(of: scrollTrigger) { scrollToBottom(proxy, force: true) }
-            .onAppear { proxy.scrollTo(Self.bottomAnchor, anchor: .bottom) }
+            .padding(.horizontal)
+            .padding(.top, 12)
+            .frame(maxWidth: .infinity, alignment: .top)
+            .scrollTargetLayout()
+        }
+        .scrollPosition($scrollPosition)
+        .scrollDismissesKeyboard(.interactively)
+        .onScrollGeometryChange(for: ScrollMetrics.self) { geo in
+            let distanceFromBottom = geo.contentSize.height - geo.visibleRect.maxY
+            return ScrollMetrics(
+                isAtBottom: distanceFromBottom <= 40,
+                contentHeight: Int(geo.contentSize.height.rounded()),
+                visibleHeight: Int(geo.visibleRect.height.rounded())
+            )
+        } action: { oldMetrics, newMetrics in
+            isAtBottom = newMetrics.isAtBottom
+            let didContentChange = newMetrics.contentHeight != oldMetrics.contentHeight
+            let didViewportShrink = newMetrics.visibleHeight < oldMetrics.visibleHeight
+
+            if newMetrics.isAtBottom && !isUserDragging {
+                shouldAutoScroll = true
+            }
+            if shouldAutoScroll && !isUserDragging && (didContentChange || didViewportShrink) {
+                scrollPosition.scrollTo(edge: .bottom)
+            }
+        }
+        .onScrollPhaseChange { _, newPhase in
+            switch newPhase {
+            case .interacting:
+                isUserDragging = true
+                shouldAutoScroll = false
+            case .decelerating:
+                isUserDragging = false
+            case .idle:
+                isUserDragging = false
+                if isAtBottom {
+                    shouldAutoScroll = true
+                }
+            default:
+                break
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ChatInputView(inputText: $inputText)
+                .overlay(alignment: .top) {
+                    if showScrollToBottomButton {
+                        Button {
+                            shouldAutoScroll = true
+                            withAnimation(.easeOut(duration: 0.22)) {
+                                scrollPosition.scrollTo(edge: .bottom)
+                            }
+                        } label: {
+                            Image(systemName: "arrow.down")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(.primary)
+                                .frame(width: 34, height: 34)
+                                .background(.ultraThinMaterial, in: .circle)
+                                .overlay(Circle().stroke(.primary.opacity(0.1), lineWidth: 0.5))
+                                .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
+                        }
+                        .accessibilityLabel("Scroll to latest message")
+                        .offset(y: -42)
+                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                    }
+                }
+                .animation(.easeInOut(duration: 0.18), value: showScrollToBottomButton)
+        }
+        .onAppear {
+            guard !conversation.messages.isEmpty else { return }
+            scrollPosition.scrollTo(edge: .bottom)
+        }
+        .onChange(of: conversation.messages.count) {
+            shouldAutoScroll = true
+            withAnimation(.easeOut(duration: 0.2)) {
+                scrollPosition.scrollTo(edge: .bottom)
+            }
         }
     }
 
-    private func scrollToBottom(_ proxy: ScrollViewProxy, force: Bool) {
-        guard force || isAtBottom else { return }
-        withAnimation(.easeOut(duration: 0.2)) {
-            proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+    private struct ScrollMetrics: Equatable {
+        let isAtBottom: Bool
+        let contentHeight: Int
+        let visibleHeight: Int
+    }
+
+    private enum TranscriptItem: Identifiable {
+        case day(Date)
+        case message(Message)
+
+        var id: String {
+            switch self {
+            case .day(let date): "day-\(Int(date.timeIntervalSince1970))"
+            case .message(let message): message.id
+            }
         }
     }
 
-    private static let space = "transcript"
-    private static let bottomAnchor = "bottom"
-
-    /// Messages arrive in order, so a single pass beats grouping and re-sorting.
-    private static func groupedByDay(_ messages: [Message]) -> [(day: Date, messages: [Message])] {
-        messages.reduce(into: []) { groups, message in
+    /// Flattens day headers and messages in a single pass with stable IDs.
+    private static func items(from messages: [Message]) -> [TranscriptItem] {
+        var result: [TranscriptItem] = []
+        var lastDay: Date?
+        for message in messages {
             let day = Calendar.current.startOfDay(for: message.timestamp)
-            if groups.last?.day == day {
-                groups[groups.count - 1].messages.append(message)
-            } else {
-                groups.append((day, [message]))
+            if day != lastDay {
+                result.append(.day(day))
+                lastDay = day
             }
+            result.append(.message(message))
         }
-    }
-}
-
-private struct BottomAnchorKey: PreferenceKey {
-    static let defaultValue: CGFloat = .infinity
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = min(value, nextValue())
-    }
-}
-
-private struct ViewportHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
+        return result
     }
 }
