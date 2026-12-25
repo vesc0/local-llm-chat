@@ -2,9 +2,13 @@ package com.localllm.chat.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -19,6 +23,7 @@ import com.localllm.chat.models.WebSearchProvider
 fun AgentSettingsScreen(viewModel: ChatViewModel, onBack: () -> Unit) {
     val settings = viewModel.settings
     val colors = MaterialTheme.colorScheme
+    val promptScroll = rememberScrollState()
 
     DetailScaffold("Tools & Instructions", onBack) {
         item {
@@ -27,7 +32,13 @@ fun AgentSettingsScreen(viewModel: ChatViewModel, onBack: () -> Unit) {
                 footer = "Guides how the assistant responds (tone, language, formatting).",
             ) {
                 FormRow {
-                    Box(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(140.dp)
+                            .verticalScroll(promptScroll)
+                            .padding(vertical = 2.dp),
+                    ) {
                         if (settings.systemPrompt.isEmpty()) {
                             Text(
                                 "Optional instructions sent with every chat…",
@@ -40,9 +51,7 @@ fun AgentSettingsScreen(viewModel: ChatViewModel, onBack: () -> Unit) {
                             onValueChange = { prompt -> viewModel.updateSettings { it.copy(systemPrompt = prompt) } },
                             textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
                             cursorBrush = SolidColor(colors.primary),
-                            minLines = 2,
-                            maxLines = 6,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp),
                         )
                     }
                 }

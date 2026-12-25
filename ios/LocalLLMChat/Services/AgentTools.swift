@@ -37,9 +37,9 @@ protocol AgentTool: Sendable {
 }
 
 extension AgentTool {
-    /// OpenAI / Ollama-compatible JSON function schema.
-    var ollamaSchema: [String: Any] {
-        var properties: [String: [String: Any]] = [:]
+    /// OpenAI / Ollama / MLX-compatible JSON function schema.
+    var toolSpec: [String: any Sendable] {
+        var properties: [String: [String: any Sendable]] = [:]
         var required: [String] = []
         for param in parameters {
             properties[param.name] = [
@@ -57,38 +57,19 @@ extension AgentTool {
                     "type": "object",
                     "properties": properties,
                     "required": required,
-                ],
-            ],
+                ] as [String: any Sendable],
+            ] as [String: any Sendable],
         ]
     }
 }
 
 // MARK: - Built-in tools
 
-struct CurrentDateTimeTool: AgentTool {
-    let name = "get_current_datetime"
-    let description = "Get the user's current local date, time, day of the week, and timezone."
-    let parameters: [ToolParameter] = []
-
-    func summary(for arguments: [String: String]) -> String { "Checked date & time" }
-
-    func execute(arguments: [String: String]) async throws -> String {
-        let now = Date()
-        let formatter = DateFormatter()
-        formatter.dateStyle = .full
-        formatter.timeStyle = .medium
-        let iso = ISO8601DateFormatter()
-        iso.timeZone = .current
-        let tz = TimeZone.current.identifier
-        return "\(formatter.string(from: now)) (\(tz), ISO: \(iso.string(from: now)))"
-    }
-}
-
 struct CalculateTool: AgentTool {
     let name = "calculate"
-    let description = "Evaluate a mathematical expression safely (supports +, -, *, /, %, ^, parentheses, sqrt, abs, sin, cos, tan, log, ln, pi, e)."
+    let description = "ONLY call when the user explicitly asks to compute an arithmetic or mathematical expression. Accepts pure numbers and math operators only (no units, currency symbols, or HH:MM clock times)."
     let parameters = [
-        ToolParameter(name: "expression", type: "string", description: "The math expression to evaluate, e.g. '(1250 * 0.18) + sqrt(144)'.", required: true),
+        ToolParameter(name: "expression", type: "string", description: "A pure numeric math expression using +, -, *, /, %, ^, parentheses, sqrt, abs, sin, cos, tan, log, ln, pi, or e.", required: true),
     ]
 
     func summary(for arguments: [String: String]) -> String {
@@ -105,9 +86,9 @@ struct CalculateTool: AgentTool {
 struct WebSearchTool: AgentTool {
     let settings: AppSettings
     let name = "web_search"
-    let description = "Search the internet for up-to-date information, news, facts, or documentation."
+    let description = "ONLY call when you need up-to-date, live, or external facts from the internet that you do not already know."
     let parameters = [
-        ToolParameter(name: "query", type: "string", description: "The search query.", required: true),
+        ToolParameter(name: "query", type: "string", description: "Concise web search query.", required: true),
     ]
 
     func summary(for arguments: [String: String]) -> String {
@@ -121,11 +102,16 @@ struct WebSearchTool: AgentTool {
 }
 
 struct FetchWebpageTool: AgentTool {
+    let maxChars: Int
     let name = "fetch_webpage"
-    let description = "Fetch and read the main text content of a webpage URL."
+    let description = "Fetch and read the main text of a specific webpage URL (for example a link from web_search or pasted by the user)."
     let parameters = [
         ToolParameter(name: "url", type: "string", description: "The http or https URL to fetch.", required: true),
     ]
+
+    init(maxChars: Int = 4500) {
+        self.maxChars = maxChars
+    }
 
     func summary(for arguments: [String: String]) -> String {
         let raw = arguments["url"] ?? ""
@@ -134,19 +120,81 @@ struct FetchWebpageTool: AgentTool {
     }
 
     func execute(arguments: [String: String]) async throws -> String {
-        try await WebSearchService.fetchWebpage(urlString: arguments["url"] ?? "")
+        try await WebSearchService.fetchWebpage(urlString: arguments["url"] ?? "", maxChars: maxChars)
     }
 }
 
 enum ToolRegistry {
+    static func currentDateTimeString(now: Date = Date()) -> String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .full
+        formatter.timeStyle = .short
+        let tz = TimeZone.current.identifier
+        return "\(formatter.string(from: now)) (\(tz))"
+    }
+
     static func activeTools(settings: AppSettings, options: ToolOptions) -> [any AgentTool] {
         var tools: [any AgentTool] = []
-        if options.dateTime { tools.append(CurrentDateTimeTool()) }
         if options.calculator { tools.append(CalculateTool()) }
         if options.webSearch {
+            // Apple Foundation Models has an 8,192-token window; keep fetched pages tighter to avoid overflows.
+            let pageLimit = settings.engine == .apple ? 2500 : 4500
             tools.append(WebSearchTool(settings: settings))
-            tools.append(FetchWebpageTool())
+            tools.append(FetchWebpageTool(maxChars: pageLimit))
         }
         return tools
+    }
+}
+
+/// Guards a single assistant turn against runaway or duplicate failing tool calls.
+actor ToolCallGuard {
+    static let maxCallsPerTurn = 8
+
+    private var callCount = 0
+    private var cachedResults: [String: (result: String, isError: Bool)] = [:]
+
+    func execute(
+        tool: (any AgentTool)?,
+        name: String,
+        arguments: [String: String],
+        onEvent: @Sendable (ChatEvent) -> Void
+    ) async -> String {
+        let argsText = arguments.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: "\n")
+        let key = "\(name)|\(argsText)"
+
+        if let cached = cachedResults[key] {
+            if cached.isError {
+                return "This exact tool call already failed (\(cached.result)). Do not retry it; answer the user directly."
+            }
+            return cached.result
+        }
+
+        if callCount >= Self.maxCallsPerTurn {
+            return "Tool call limit reached for this turn. Stop calling tools and answer the user directly."
+        }
+        callCount += 1
+
+        let recordId = UUID().uuidString
+        let summary = tool?.summary(for: arguments) ?? "Called \(name)"
+        onEvent(.toolStarted(ToolCallRecord(id: recordId, name: name, summary: summary, arguments: argsText)))
+
+        let result: String
+        let isError: Bool
+        if let tool {
+            do {
+                result = try await tool.execute(arguments: arguments)
+                isError = false
+            } catch {
+                result = "Tool error: \(error.localizedDescription)"
+                isError = true
+            }
+        } else {
+            result = "Unknown tool: \(name)"
+            isError = true
+        }
+
+        cachedResults[key] = (result, isError)
+        onEvent(.toolFinished(id: recordId, result: result, isError: isError))
+        return result
     }
 }

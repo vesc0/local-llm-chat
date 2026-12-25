@@ -13,9 +13,16 @@ import com.localllm.chat.models.AppSettings
 import com.localllm.chat.models.Attachment
 import com.localllm.chat.models.AttachmentType
 import com.localllm.chat.models.Conversation
+import com.localllm.chat.models.InferenceEngine
 import com.localllm.chat.models.Message
 import com.localllm.chat.models.Role
 import com.localllm.chat.models.ThoughtParser
+import com.localllm.chat.models.allToolCalls
+import com.localllm.chat.models.answerText
+import com.localllm.chat.models.appendStreamToken
+import com.localllm.chat.models.finishStreaming
+import com.localllm.chat.models.recordToolFinished
+import com.localllm.chat.models.recordToolStarted
 import com.localllm.chat.services.AttachmentStore
 import com.localllm.chat.services.ChatEvent
 import com.localllm.chat.services.ChatService
@@ -106,16 +113,22 @@ class ChatViewModel(
         }
     }
 
-    fun attachDocument(bytes: ByteArray, isPdf: Boolean) {
+    fun attachDocument(bytes: ByteArray, isPdf: Boolean, displayName: String? = null) {
         viewModelScope.launch {
             val text = attachments.extractText(bytes, isPdf) ?: return@launch
-            pendingAttachments += Attachment(type = if (isPdf) AttachmentType.Pdf else AttachmentType.Text, extractedText = text)
+            pendingAttachments += Attachment(
+                type = if (isPdf) AttachmentType.Pdf else AttachmentType.Text,
+                displayName = displayName?.takeIf { it.isNotBlank() },
+                extractedText = text,
+            )
         }
     }
 
     fun removePendingAttachment(attachment: Attachment) {
         pendingAttachments -= attachment
-        deleteAttachments(listOfNotNull(attachment.filename))
+        if (attachment.type == AttachmentType.Image) {
+            deleteAttachments(listOfNotNull(attachment.filename))
+        }
     }
 
     fun deleteAttachments(filenames: List<String>) {
@@ -145,15 +158,17 @@ class ChatViewModel(
         val conversation = activeConversation ?: return
 
         val isFirstExchange = conversation.messages.isEmpty()
-        val history = conversation.messages + Message(role = Role.User, content = trimmed, attachments = pendingAttachments)
+        val chosenAttachments = pendingAttachments
+        val history = conversation.messages + Message(role = Role.User, content = trimmed, attachments = chosenAttachments)
         val reply = Message(role = Role.Assistant, content = "", isStreaming = true)
         pendingAttachments = emptyList()
 
         updateConversation(conversation.id) {
+            val fallbackTitle = trimmed.ifEmpty { chosenAttachments.firstOrNull()?.label ?: "New Chat" }
             it.copy(
                 messages = history + reply,
                 updatedAt = System.currentTimeMillis(),
-                title = if (isFirstExchange) provisionalTitle(trimmed) else it.title,
+                title = if (isFirstExchange) provisionalTitle(fallbackTitle) else it.title,
             )
         }
         generatingIds += conversation.id
@@ -161,7 +176,7 @@ class ChatViewModel(
 
         val currentSettings = settings
         val options = toolOptions
-        val requestHistory = withSystemPrompt(history, currentSettings, options.webSearch)
+        val requestHistory = prepareHistory(history, currentSettings, options)
         tasks[conversation.id] = viewModelScope.launch {
             respond(requestHistory, conversation.id, reply.id, currentSettings, options, isFirstExchange)
         }
@@ -186,24 +201,22 @@ class ChatViewModel(
                 when (event) {
                     is ChatEvent.Text -> append(event.token, messageId, conversationId)
                     is ChatEvent.ToolStarted -> updateMessage(conversationId, messageId) { message ->
-                        message.copy(toolCalls = message.toolCalls + event.record)
+                        message.recordToolStarted(event.record)
                     }
                     is ChatEvent.ToolFinished -> updateMessage(conversationId, messageId) { message ->
-                        message.copy(
-                            toolCalls = message.toolCalls.map { call ->
-                                if (call.id == event.id) call.copy(result = event.result, isError = event.isError) else call
-                            },
-                        )
+                        message.recordToolFinished(event.id, event.result, event.isError)
                     }
                 }
             }
-            updateMessage(conversationId, messageId) { it.copy(isStreaming = false) }
+            updateMessage(conversationId, messageId) { it.finishStreaming() }
             if (retitleAfterwards) retitle(conversationId, service)
         } catch (e: CancellationException) {
-            updateMessage(conversationId, messageId) { if (it.isStreaming) it.copy(isStreaming = false, isCancelled = true) else it }
+            updateMessage(conversationId, messageId) {
+                if (it.isStreaming) it.finishStreaming().copy(isCancelled = true) else it
+            }
             throw e
         } catch (e: Exception) {
-            updateMessage(conversationId, messageId) { it.copy(isStreaming = false, errorMessage = describe(e)) }
+            updateMessage(conversationId, messageId) { it.finishStreaming().copy(errorMessage = describe(e)) }
         } finally {
             generatingIds -= conversationId
             tasks.remove(conversationId)
@@ -215,12 +228,18 @@ class ChatViewModel(
         val conversation = conversations.firstOrNull { it.id == conversationId } ?: return
         val request = conversation.messages + Message(
             role = Role.User,
-            content = "Summarize our conversation above into a title of at most 5 words. " +
-                "Reply with the title only — no quotes, prefixes or punctuation.",
+            content = "Give a short title (2 to 5 words) for this chat. " +
+                "Reply with the title only — no quotes, prefixes, or punctuation.",
         )
         try {
-            val title = ThoughtParser.parse(service.generate(request)).answer.replace("\"", "").trim()
-            if (title.isNotEmpty()) updateConversation(conversationId) { it.copy(title = title.take(60)) }
+            val title = ThoughtParser.parse(service.generate(request)).answer
+                .lines()
+                .map { it.replace("\"", "").trim() }
+                .firstOrNull { line ->
+                    val lower = line.lowercase()
+                    line.isNotEmpty() && !lower.startsWith("thinking process") && "no conversation" !in lower
+                }
+            if (!title.isNullOrEmpty()) updateConversation(conversationId) { it.copy(title = title.take(60)) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -239,12 +258,7 @@ class ChatViewModel(
 
     private fun append(token: String, messageId: String, conversationId: String) =
         updateMessage(conversationId, messageId) { message ->
-            val content = message.content + token
-            // Scanning is bounded to the thinking phase of a reasoning model's reply.
-            val thoughtMillis = message.thoughtMillis ?: (System.currentTimeMillis() - message.timestamp).takeIf {
-                ThoughtParser.openers.any { content.startsWith(it) } && ThoughtParser.closers.any { content.contains(it) }
-            }
-            message.copy(content = content, thoughtMillis = thoughtMillis)
+            message.appendStreamToken(token)
         }
 
     private fun persist() {
@@ -265,16 +279,49 @@ class ChatViewModel(
             }
         }
 
-        fun withSystemPrompt(messages: List<Message>, settings: AppSettings, webEnabled: Boolean): List<Message> {
+        fun prepareHistory(
+            messages: List<Message>,
+            settings: AppSettings,
+            options: ToolOptions,
+        ): List<Message> {
             val parts = buildList {
                 val custom = settings.systemPrompt.trim()
                 if (custom.isNotEmpty()) add(custom)
-                if (webEnabled) {
-                    add("You have access to web_search and fetch_webpage tools for up-to-date information. Cite sources when you use them.")
+                if (options.dateTime) {
+                    add("Current local date and time: ${ToolRegistry.currentDateTimeString()}.")
+                }
+                val engineSupportsTools = settings.engine == InferenceEngine.Ollama
+                val hasTools = engineSupportsTools && (options.calculator || options.webSearch)
+                if (hasTools) {
+                    var guidance =
+                        "Answer greetings, general knowledge, and simple questions directly without calling tools. " +
+                            "Only call a tool when you genuinely need external information or an exact numeric calculation."
+                    if (options.webSearch) guidance += " Cite sources when you use web results."
+                    add(guidance)
                 }
             }
-            if (parts.isEmpty()) return messages
-            return listOf(Message(role = Role.System, content = parts.joinToString("\n\n"))) + messages
+
+            val recentAssistantIds = messages.filter { it.role == Role.Assistant }.takeLast(2).map { it.id }.toSet()
+            val cleaned = messages.map { message ->
+                if (message.role != Role.Assistant) return@map message
+                var text = message.answerText
+                val calls = message.allToolCalls
+                if (message.id in recentAssistantIds && calls.isNotEmpty()) {
+                    val summaries = calls.mapNotNull { call ->
+                        val result = call.result?.takeIf { it.isNotEmpty() && !call.isError } ?: return@mapNotNull null
+                        val snippet = if (result.length > 350) result.take(350) + "…" else result
+                        "[${call.summary}] $snippet"
+                    }
+                    if (summaries.isNotEmpty()) {
+                        val contextBlock = "Previous tool results:\n" + summaries.joinToString("\n")
+                        text = if (text.isEmpty()) contextBlock else "$contextBlock\n\n$text"
+                    }
+                }
+                message.copy(content = text)
+            }
+
+            if (parts.isEmpty()) return cleaned
+            return listOf(Message(role = Role.System, content = parts.joinToString("\n\n"))) + cleaned
         }
 
         private fun provisionalTitle(text: String) = when {

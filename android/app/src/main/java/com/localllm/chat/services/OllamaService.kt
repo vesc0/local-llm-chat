@@ -25,6 +25,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -41,6 +42,7 @@ data class OllamaModelInfo(
     val name: String,
     val parameterSize: String? = null,
     val quantization: String? = null,
+    val contextLength: Int? = null,
     val capabilities: List<String> = emptyList(),
 ) {
     val supportsTools: Boolean get() = "tools" in capabilities
@@ -65,8 +67,11 @@ class OllamaService(
         val wireMessages = buildInitialMessages(messages).toMutableList()
         var includeTools = tools.isNotEmpty()
         var sendThinkOff = !thinkingEnabled
+        val guard = ToolCallGuard()
+        var round = 0
+        var needsFinalAnswer = false
 
-        for (round in 0 until MAX_TOOL_ROUNDS) {
+        while (round < MAX_TOOL_ROUNDS) {
             currentCoroutineContext().ensureActive()
             val body = buildRequestBody(wireMessages, if (includeTools) tools else emptyList(), disableThinking = sendThinkOff)
             val request = Request.Builder()
@@ -111,7 +116,11 @@ class OllamaService(
             }
 
             if (retry) continue
-            if (roundToolCalls.isEmpty()) break
+            round++
+            if (roundToolCalls.isEmpty()) {
+                needsFinalAnswer = false
+                break
+            }
 
             wireMessages.add(
                 buildJsonObject {
@@ -136,30 +145,46 @@ class OllamaService(
                     (v as? JsonPrimitive)?.contentOrNull ?: v.toString()
                 }
                 val tool = tools.firstOrNull { it.name == tc.function.name }
-                val recordId = UUID.randomUUID().toString()
-                val argsText = args.entries.sortedBy { it.key }.joinToString("\n") { "${it.key}: ${it.value}" }
-                val summary = tool?.summary(args) ?: "Called ${tc.function.name}"
-                emit(ChatEvent.ToolStarted(ToolCallRecord(recordId, tc.function.name, summary, argsText)))
-
-                val (result, isError) = if (tool != null) {
-                    try {
-                        tool.execute(args) to false
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        "Tool error: ${e.message ?: e}" to true
-                    }
-                } else {
-                    "Unknown tool: ${tc.function.name}" to true
-                }
-
-                emit(ChatEvent.ToolFinished(recordId, result, isError))
+                val result = guard.execute(tool, tc.function.name, args) { emit(it) }
                 wireMessages.add(
                     buildJsonObject {
                         put("role", "tool")
                         put("content", result)
                     },
                 )
+            }
+            needsFinalAnswer = true
+        }
+
+        // If we hit the tool-round cap while the model was still requesting tools,
+        // run one final tool-free pass so the user always gets a complete reply.
+        if (needsFinalAnswer) {
+            currentCoroutineContext().ensureActive()
+            val body = buildRequestBody(wireMessages, emptyList(), disableThinking = sendThinkOff)
+            val request = Request.Builder()
+                .url(host.endpoint("api/chat"))
+                .post(body.toRequestBody("application/json".toMediaType()))
+                .build()
+            val call = httpClient.newCall(request)
+            try {
+                call.execute().use { response ->
+                    validate(response)
+                    val tagger = ThoughtTagger()
+                    val source = response.body.source()
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val line = source.readUtf8Line() ?: break
+                        val chunk = runCatching { AppJson.decodeFromString<StreamChunk>(line) }.getOrNull() ?: continue
+                        chunk.error?.let { error(it) }
+                        val rendered = tagger.render(chunk.message?.thinking, chunk.message?.content)
+                        if (rendered.isNotEmpty()) emit(ChatEvent.Text(rendered))
+                    }
+                    val tail = tagger.finish()
+                    if (tail.isNotEmpty()) emit(ChatEvent.Text(tail))
+                }
+            } catch (e: CancellationException) {
+                call.cancel()
+                throw e
             }
         }
     }.flowOn(Dispatchers.IO)
@@ -213,29 +238,34 @@ class OllamaService(
             coroutineScope {
                 tags.map { tag ->
                     async {
-                        val caps = fetchCapabilities(base, tag.name)
+                        val show = fetchShowInfo(base, tag.name)
                         OllamaModelInfo(
                             name = tag.name,
-                            parameterSize = tag.details?.parameterSize,
-                            quantization = tag.details?.quantizationLevel,
-                            capabilities = caps,
+                            parameterSize = tag.details?.parameterSize?.trim()?.ifEmpty { null },
+                            quantization = tag.details?.quantizationLevel?.trim()?.ifEmpty { null },
+                            contextLength = show.second,
+                            capabilities = show.first,
                         )
                     }
                 }.awaitAll()
             }
         }
 
-        private fun fetchCapabilities(base: HttpUrl, modelName: String): List<String> = runCatching {
+        private fun fetchShowInfo(base: HttpUrl, modelName: String): Pair<List<String>, Int?> = runCatching {
             val body = buildJsonObject { put("name", modelName) }.toString()
             val request = Request.Builder()
                 .url(base.endpoint("api/show"))
                 .post(body.toRequestBody("application/json".toMediaType()))
                 .build()
             discoveryClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return emptyList()
-                AppJson.decodeFromString<ShowResponse>(response.body.string()).capabilities
+                if (!response.isSuccessful) return emptyList<String>() to null
+                val decoded = AppJson.decodeFromString<ShowResponse>(response.body.string())
+                val context = decoded.modelInfo?.entries
+                    ?.firstOrNull { it.key.endsWith(".context_length") }
+                    ?.value?.let { (it as? JsonPrimitive)?.intOrNull }
+                decoded.capabilities to context
             }
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList<String>() to null)
 
         private fun HttpUrl.endpoint(path: String) = newBuilder().addPathSegments(path).build()
 
@@ -273,5 +303,8 @@ class OllamaService(
     }
 
     @Serializable
-    private data class ShowResponse(val capabilities: List<String> = emptyList())
+    private data class ShowResponse(
+        val capabilities: List<String> = emptyList(),
+        @SerialName("model_info") val modelInfo: JsonObject? = null,
+    )
 }

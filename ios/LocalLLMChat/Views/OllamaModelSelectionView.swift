@@ -91,27 +91,39 @@ struct OllamaModelSelectionView: View {
     private func row(_ model: OllamaModelInfo) -> some View {
         let isSelected = viewModel.settings.selectedModel == model.name
             && viewModel.settings.engine == .ollama
+        let paramSize = model.parameterSize?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let quant = model.quantization?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasCapability = model.supportsTools || model.supportsThinking || model.supportsVision
 
-        return HStack(alignment: .top) {
+        return HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 5) {
                 Text(model.name)
                     .font(.headline)
                     .fontWeight(isSelected ? .bold : .regular)
                     .foregroundStyle(isSelected ? Theme.accent : .primary)
 
-                if model.supportsTools || model.supportsThinking || model.supportsVision || model.parameterSize != nil || model.quantization != nil {
-                    HStack(spacing: 4) {
-                        if model.supportsTools { Badge("Tools", color: .blue) }
-                        if model.supportsThinking { Badge("Thinking", color: .indigo) }
-                        if model.supportsVision { Badge("Vision", color: .purple) }
-                        if let size = model.parameterSize { Badge(size, color: .orange) }
-                        if let quant = model.quantization { Badge(quant, color: .secondary) }
+                BadgeFlowLayout(spacing: 5, lineSpacing: 5) {
+                    if model.supportsTools { Badge("Tools", color: .blue) }
+                    if model.supportsThinking { Badge("Thinking", color: .indigo) }
+                    if model.supportsVision { Badge("Vision", color: .purple) }
+                    if !hasCapability { Badge("Text", color: .secondary) }
+                    if let context = model.contextLength, context >= 1024 {
+                        Badge("\(context / 1024)k context", color: .green)
+                    }
+                    if let paramSize, !paramSize.isEmpty {
+                        Badge("\(paramSize) params", color: .orange)
+                    }
+                    if let quant, !quant.isEmpty {
+                        Badge("\(quant) quant", color: .secondary)
                     }
                 }
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
+
             if isSelected {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(Theme.accent)
+                    .padding(.top, 2)
             }
         }
         .padding(.vertical, 4)

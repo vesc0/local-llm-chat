@@ -98,7 +98,7 @@ struct MLXModelSelectionView: View {
         let isSelected = viewModel.settings.localModelName == model.repoId
             && viewModel.settings.engine == .mlx
 
-        return HStack(alignment: .top) {
+        return HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(model.name)
                     .font(.headline)
@@ -106,41 +106,85 @@ struct MLXModelSelectionView: View {
                     .foregroundStyle(isSelected ? Theme.accent : .primary)
                 Text(model.namespace).font(.caption).foregroundStyle(.secondary)
 
-                WrappingBadges {
+                BadgeFlowLayout(spacing: 5, lineSpacing: 5) {
                     ForEach(model.capabilities, id: \.self) { capability in
-                        Badge(capability, color: capability == "Vision" ? .purple : .secondary)
+                        Badge(capability, color: Self.badgeColor(for: capability))
                     }
-                    if let context = model.contextLength {
+                    if let context = model.contextLength, context >= 1024 {
                         Badge("\(context / 1024)k context", color: .green)
                     }
-                    if let parameters = model.parameterCount {
+                    if let parameters = model.parameterCount, !parameters.isEmpty {
                         Badge("\(parameters) params", color: .orange)
                     }
-                    Badge("\(model.sizeString) on disk", color: .blue)
+                    if let quant = model.quantization, !quant.isEmpty {
+                        Badge("\(quant) quant", color: .secondary)
+                    }
+                    Badge("\(model.sizeString) on disk", color: .teal)
                 }
                 .padding(.top, 2)
             }
-
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             if isSelected {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(Theme.accent)
+                    .padding(.top, 2)
             }
         }
         .padding(.vertical, 4)
     }
+
+    private static func badgeColor(for capability: String) -> Color {
+        switch capability {
+        case "Tools": .blue
+        case "Thinking": .indigo
+        case "Vision": .purple
+        default: .secondary
+        }
+    }
 }
 
-/// Badges flow onto a second line rather than being clipped on narrow screens.
-private struct WrappingBadges<Content: View>: View {
-    @ViewBuilder let content: Content
+/// A true wrapping flow layout so badges flow onto multiple lines without ever clipping.
+struct BadgeFlowLayout: Layout {
+    var spacing: CGFloat = 5
+    var lineSpacing: CGFloat = 5
 
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 4) { content }
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) { content }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var totalWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += lineHeight + lineSpacing
+                lineHeight = 0
             }
+            lineHeight = max(lineHeight, size.height)
+            x += size.width + spacing
+            totalWidth = max(totalWidth, x - spacing)
+        }
+        return CGSize(width: min(totalWidth, maxWidth), height: y + lineHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var lineHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += lineHeight + lineSpacing
+                lineHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            lineHeight = max(lineHeight, size.height)
+            x += size.width + spacing
         }
     }
 }
@@ -156,10 +200,11 @@ struct Badge: View {
 
     var body: some View {
         Text(text)
-            .font(.caption2)
+            .font(.caption2.weight(.medium))
             .lineLimit(1)
+            .fixedSize()
             .padding(.horizontal, 6)
-            .padding(.vertical, 2)
+            .padding(.vertical, 2.5)
             .background(color.opacity(0.15), in: .rect(cornerRadius: 4))
             .foregroundStyle(color)
     }

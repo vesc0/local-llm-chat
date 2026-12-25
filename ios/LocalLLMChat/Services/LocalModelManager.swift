@@ -10,6 +10,7 @@ struct MLXModel: Identifiable, Equatable, Sendable {
     let capabilities: [String]
     let contextLength: Int?
     let parameterCount: String?
+    let quantization: String?
 
     var sizeString: String { ByteCountFormatter.file.string(fromByteCount: sizeBytes) }
     var name: String { repoId.components(separatedBy: "/").last ?? repoId }
@@ -53,7 +54,7 @@ final class LocalModelManager: ObservableObject {
         let task = Task {
             _ = try await HubClient().downloadSnapshot(
                 of: repo,
-                matching: ["*.safetensors", "*.json", "*.model", "*.txt", "*.tiktoken"]
+                matching: ["*.safetensors", "*.json", "*.model", "*.txt", "*.tiktoken", "*.jinja"]
             ) { @MainActor progress in
                 self.sampleProgress(
                     reported: progress.completedUnitCount,
@@ -165,38 +166,80 @@ final class LocalModelManager: ObservableObject {
                 sizeBytes: size,
                 capabilities: metadata.capabilities,
                 contextLength: metadata.contextLength,
-                parameterCount: parameterCount(in: repoId)
+                parameterCount: parameterCount(in: repoId),
+                quantization: metadata.quantization ?? quantizationFromRepoId(repoId)
             )
         }
         .sorted { $0.repoId < $1.repoId }
     }
 
-    private nonisolated static func metadata(in modelFolder: URL) -> (capabilities: [String], contextLength: Int?) {
+    private nonisolated static func metadata(in modelFolder: URL) -> (capabilities: [String], contextLength: Int?, quantization: String?) {
         let snapshots = (try? FileManager.default.contentsOfDirectory(
             at: modelFolder.appending(path: "snapshots"), includingPropertiesForKeys: nil
         )) ?? []
         guard let snapshot = snapshots.first,
               let data = try? Data(contentsOf: snapshot.appending(path: "config.json")),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return (["Text"], nil) }
+        else { return (["Text"], nil, nil) }
 
-        var capabilities = ["Text"]
-        let visionTypes = ["llava", "qwen2_vl", "paligemma", "idefics2", "vision", "moondream", "pixtral", "clip", "minicpmv"]
-        if let type = (json["model_type"] as? String)?.lowercased(),
-           visionTypes.contains(where: type.contains) {
+        var capabilities: [String] = []
+
+        // Inspect both `chat_template.jinja` (used by Qwen 3.5 / newer MLX repos)
+        // and `tokenizer_config.json`'s `chat_template` string.
+        var templates: [String] = []
+        if let jinja = try? String(contentsOf: snapshot.appending(path: "chat_template.jinja"), encoding: .utf8) {
+            templates.append(jinja)
+        }
+        if let tokData = try? Data(contentsOf: snapshot.appending(path: "tokenizer_config.json")),
+           let tokJson = try? JSONSerialization.jsonObject(with: tokData) as? [String: Any],
+           let template = tokJson["chat_template"] as? String {
+            templates.append(template)
+        }
+        let combinedTemplate = templates.joined(separator: "\n").lowercased()
+        if combinedTemplate.contains("tools") || combinedTemplate.contains("tool_call") {
+            capabilities.append("Tools")
+        }
+        if combinedTemplate.contains("enable_thinking") || combinedTemplate.contains("<think>") || combinedTemplate.contains("</think>") {
+            capabilities.append("Thinking")
+        }
+
+        let visionTypes = ["llava", "qwen2_vl", "qwen3_vl", "paligemma", "idefics2", "vision", "moondream", "pixtral", "clip", "minicpmv"]
+        let modelType = (json["model_type"] as? String)?.lowercased() ?? ""
+        if json["vision_config"] != nil || visionTypes.contains(where: modelType.contains) {
             capabilities.append("Vision")
         }
-        let context = json["max_position_embeddings"] as? Int ?? json["max_sequence_length"] as? Int
-        return (capabilities, context)
+
+        if capabilities.isEmpty {
+            capabilities.append("Text")
+        }
+
+        let textConfig = json["text_config"] as? [String: Any]
+        let context = json["max_position_embeddings"] as? Int
+            ?? json["max_sequence_length"] as? Int
+            ?? textConfig?["max_position_embeddings"] as? Int
+
+        let quantConfig = json["quantization"] as? [String: Any] ?? json["quantization_config"] as? [String: Any]
+        let bits = quantConfig?["bits"] as? Int
+        let quantization = bits.map { "\($0)-bit" }
+
+        return (capabilities, context, quantization)
     }
 
     private nonisolated static let parameterRegex = try? NSRegularExpression(pattern: #"(\d+(?:\.\d+)?)[bB]\b"#)
+    private nonisolated static let quantRegex = try? NSRegularExpression(pattern: #"(?i)(?:^|[-_])(\d+)bit\b"#)
 
     private nonisolated static func parameterCount(in repoId: String) -> String? {
         guard let match = parameterRegex?.firstMatch(
             in: repoId, range: NSRange(repoId.startIndex..., in: repoId)
         ), let range = Range(match.range(at: 1), in: repoId) else { return nil }
         return repoId[range] + "B"
+    }
+
+    private nonisolated static func quantizationFromRepoId(_ repoId: String) -> String? {
+        guard let match = quantRegex?.firstMatch(
+            in: repoId, range: NSRange(repoId.startIndex..., in: repoId)
+        ), let range = Range(match.range(at: 1), in: repoId) else { return nil }
+        return "\(repoId[range])-bit"
     }
 
     private nonisolated static func folderName(for repoId: String) -> String {

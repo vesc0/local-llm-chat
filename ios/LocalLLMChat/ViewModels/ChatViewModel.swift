@@ -78,18 +78,19 @@ final class ChatViewModel: ObservableObject {
     }
 
     func attachDocument(url: URL) async {
+        let displayName = url.lastPathComponent
         let extracted = await Task.detached(priority: .userInitiated) {
             DocumentExtractor.text(from: url)
         }.value
         guard let extracted else { return }
         let type: AttachmentType = url.pathExtension.lowercased() == "pdf" ? .pdf : .text
-        pendingAttachments.append(Attachment(type: type, extractedText: extracted))
+        pendingAttachments.append(Attachment(type: type, displayName: displayName, extractedText: extracted))
     }
 
     func removePendingAttachment(id: String) {
         guard let index = pendingAttachments.firstIndex(where: { $0.id == id }) else { return }
         let removed = pendingAttachments.remove(at: index)
-        if let filename = removed.filename {
+        if removed.type == .image, let filename = removed.filename {
             Task { await AttachmentStore.shared.delete(filenames: [filename]) }
         }
     }
@@ -110,17 +111,20 @@ final class ChatViewModel: ObservableObject {
 
         conversations[index].messages.append(Message(
             role: .user,
-            content: Self.prompt(trimmed, attachments: attachments),
+            content: trimmed,
             attachments: attachments.isEmpty ? nil : attachments
         ))
         conversations[index].updatedAt = Date()
 
         let isFirstExchange = conversations[index].messages.count == 1
-        if isFirstExchange { conversations[index].title = Self.provisionalTitle(trimmed) }
+        if isFirstExchange {
+            let fallback = trimmed.isEmpty ? (attachments.first?.label ?? "New Chat") : trimmed
+            conversations[index].title = Self.provisionalTitle(fallback)
+        }
 
         let assistant = Message(role: .assistant, content: "", isStreaming: true)
         let options = toolOptions
-        let history = Self.withSystemPrompt(conversations[index].messages, settings: settings, webEnabled: options.webSearch)
+        let history = Self.prepareHistory(conversations[index].messages, settings: settings, options: options)
         conversations[index].messages.append(assistant)
 
         generatingConversationIds.insert(conversationId)
@@ -161,28 +165,21 @@ final class ChatViewModel: ObservableObject {
                     append(token, to: messageId, in: conversationId)
                 case .toolStarted(let record):
                     update(messageId, in: conversationId) { message in
-                        var calls = message.toolCalls ?? []
-                        calls.append(record)
-                        message.toolCalls = calls
+                        message.recordToolStarted(record)
                     }
                 case .toolFinished(let id, let result, let isError):
                     update(messageId, in: conversationId) { message in
-                        guard var calls = message.toolCalls,
-                              let idx = calls.firstIndex(where: { $0.id == id })
-                        else { return }
-                        calls[idx].result = result
-                        calls[idx].isError = isError
-                        message.toolCalls = calls
+                        message.recordToolFinished(id: id, result: result, isError: isError)
                     }
                 }
             }
             try Task.checkCancellation()
-            update(messageId, in: conversationId) { $0.isStreaming = false }
+            update(messageId, in: conversationId) { $0.finishStreaming() }
             if titleAfterwards { await retitle(conversationId, using: service) }
         } catch {
             let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
             update(messageId, in: conversationId) { message in
-                message.isStreaming = false
+                message.finishStreaming()
                 if cancelled { message.isCancelled = true }
                 else { message.errorMessage = Self.describe(error) }
             }
@@ -197,15 +194,22 @@ final class ChatViewModel: ObservableObject {
         guard let index = conversations.firstIndex(where: { $0.id == conversationId }) else { return }
         let request = conversations[index].messages + [Message(
             role: .user,
-            content: "Summarize our conversation above into a title of at most 5 words. "
-                + "Reply with the title only — no quotes, prefixes or punctuation."
+            content: "Give a short title (2 to 5 words) for this chat. "
+                + "Reply with the title only — no quotes, prefixes, or punctuation."
         )]
 
         do {
-            let title = try await service.generate(request)
-                .replacingOccurrences(of: "\"", with: "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !title.isEmpty,
+            let raw = try await service.generate(request)
+            let title = ThoughtParser.parse(raw).answer
+                .components(separatedBy: .newlines)
+                .map { $0.replacingOccurrences(of: "\"", with: "").trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { line in
+                    let lower = line.lowercased()
+                    return !line.isEmpty
+                        && !lower.hasPrefix("thinking process")
+                        && !lower.contains("no conversation")
+                }
+            guard let title, !title.isEmpty,
                   let index = conversations.firstIndex(where: { $0.id == conversationId }) else { return }
             conversations[index].title = String(title.prefix(60))
         } catch {
@@ -222,18 +226,9 @@ final class ChatViewModel: ObservableObject {
         body(&conversations[conversation].messages[message])
     }
 
-    private static let thoughtOpeners = ["<think", "<thought", "<|begin_of_thought|>"]
-    private static let thoughtClosers = ["</think>", "</thought>", "<|end_of_thought|>"]
-
     private func append(_ token: String, to messageId: String, in conversationId: String) {
         update(messageId, in: conversationId) { message in
-            message.content += token
-            // Scanning is bounded to the thinking phase of a reasoning model's reply.
-            guard message.thoughtTime == nil,
-                  Self.thoughtOpeners.contains(where: message.content.hasPrefix),
-                  Self.thoughtClosers.contains(where: message.content.contains)
-            else { return }
-            message.thoughtTime = Date().timeIntervalSince(message.timestamp)
+            message.appendStreamToken(token)
         }
     }
 
@@ -257,24 +252,53 @@ final class ChatViewModel: ObservableObject {
 
     // MARK: - Formatting
 
-    static func withSystemPrompt(_ messages: [Message], settings: AppSettings, webEnabled: Bool) -> [Message] {
+    /// Builds the wire history: optional system prompt (custom instructions, date/time, tool discipline)
+    /// plus cleaned assistant messages (stripping `<think>` traces and preserving compact recent tool results).
+    static func prepareHistory(
+        _ messages: [Message],
+        settings: AppSettings,
+        options: ToolOptions,
+        now: Date = Date()
+    ) -> [Message] {
         var parts: [String] = []
         let custom = settings.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if !custom.isEmpty { parts.append(custom) }
-        if webEnabled {
-            parts.append("You have access to web_search and fetch_webpage tools for up-to-date information. Cite sources when you use them.")
+        if options.dateTime {
+            parts.append("Current local date and time: \(ToolRegistry.currentDateTimeString(now: now)).")
         }
-        guard !parts.isEmpty else { return messages }
-        return [Message(role: .system, content: parts.joined(separator: "\n\n"))] + messages
-    }
+        let hasTools = options.calculator || options.webSearch
+        if hasTools {
+            var guidance = "Answer greetings, general knowledge, and simple questions directly without calling tools. Only call a tool when you genuinely need external information or an exact numeric calculation."
+            if options.webSearch {
+                guidance += " Cite sources when you use web results."
+            }
+            parts.append(guidance)
+        }
 
-    private static func prompt(_ text: String, attachments: [Attachment]) -> String {
-        let documents = attachments.compactMap(\.extractedText)
-        guard !documents.isEmpty else { return text }
-        let body = documents.joined(separator: "\n\n---\n\n")
-        return text.isEmpty
-            ? "Here are the attached documents:\n\n\(body)"
-            : "\(text)\n\nAttached documents:\n\n\(body)"
+        // Preserve compact tool results only for the most recent 2 assistant turns so small context windows stay healthy.
+        let recentAssistantIds = Set(messages.filter { $0.role == .assistant }.suffix(2).map(\.id))
+        let cleaned: [Message] = messages.map { message in
+            guard message.role == .assistant else { return message }
+            var copy = message
+            var text = message.answerText
+            let calls = message.allToolCalls
+            if recentAssistantIds.contains(message.id), !calls.isEmpty {
+                let summaries = calls.compactMap { call -> String? in
+                    guard let result = call.result, !result.isEmpty, !call.isError else { return nil }
+                    let snippet = result.count > 350 ? String(result.prefix(350)) + "…" : result
+                    return "[\(call.summary)] \(snippet)"
+                }
+                if !summaries.isEmpty {
+                    let contextBlock = "Previous tool results:\n" + summaries.joined(separator: "\n")
+                    text = text.isEmpty ? contextBlock : "\(contextBlock)\n\n\(text)"
+                }
+            }
+            copy.content = text
+            return copy
+        }
+
+        guard !parts.isEmpty else { return cleaned }
+        return [Message(role: .system, content: parts.joined(separator: "\n\n"))] + cleaned
     }
 
     private static func provisionalTitle(_ text: String) -> String {

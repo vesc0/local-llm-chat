@@ -22,6 +22,10 @@ targets:
     type: application
     platform: iOS
     sources: [LocalLLMChat]
+    entitlements:
+      path: LocalLLMChat/LocalLLMChat.entitlements
+      properties:
+        com.apple.developer.kernel.increased-memory-limit: true
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.vesco.LocalLLMChatBot-5555
       MARKETING_VERSION: "1.0"
@@ -39,6 +43,8 @@ targets:
     dependencies:
       - package: mlx-swift-lm
         product: MLXLLM
+      - package: mlx-swift-lm
+        product: MLXVLM
       - package: mlx-swift-lm
         product: MLXLMCommon
       - package: mlx-swift-lm

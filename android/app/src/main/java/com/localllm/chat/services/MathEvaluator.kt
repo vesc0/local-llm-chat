@@ -15,7 +15,9 @@ import kotlin.math.tan
 /** Safe, zero-dependency recursive-descent math expression evaluator. */
 object MathEvaluator {
     fun evaluate(expression: String): String {
-        val parser = Parser(expression)
+        // Strip thousand-separator commas (e.g. "1,250 * 2" -> "1250 * 2").
+        val normalized = Regex("""(?<=\d),(?=\d{3}\b)""").replace(expression, "")
+        val parser = Parser(normalized)
         val value = parser.parseExpression()
         parser.skipWhitespace()
         if (!parser.isAtEnd) {

@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -44,6 +47,7 @@ import com.localllm.chat.models.InferenceEngine
 import com.localllm.chat.services.LocalModel
 import com.localllm.chat.ui.theme.AppTheme
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LocalModelsScreen(viewModel: ChatViewModel, onBack: () -> Unit) {
     val manager = viewModel.models
@@ -194,10 +198,15 @@ fun LocalModelsScreen(viewModel: ChatViewModel, onBack: () -> Unit) {
                                 color = colors.onSurfaceVariant,
                             )
                             Spacer(Modifier.height(4.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
                                 ModelBadge("Text", colors.onSurfaceVariant)
-                                model.parameterCount?.let { ModelBadge("$it params", androidx.compose.ui.graphics.Color(0xFFFF9500)) }
-                                ModelBadge("${size(model.sizeBytes)} on disk", appColors.badgeBlue)
+                                model.parameterCount?.takeIf { it.isNotBlank() }?.let {
+                                    ModelBadge("$it params", Color(0xFFFF9500))
+                                }
+                                ModelBadge("${size(model.sizeBytes)} on disk", Color(0xFF00A8B5))
                             }
                         }
                     }

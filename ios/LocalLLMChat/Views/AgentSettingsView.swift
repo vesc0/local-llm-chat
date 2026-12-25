@@ -6,12 +6,18 @@ struct AgentSettingsView: View {
     var body: some View {
         Form {
             Section {
-                TextField(
-                    "Optional instructions sent with every chat…",
-                    text: $viewModel.settings.systemPrompt,
-                    axis: .vertical
-                )
-                .lineLimit(3...6)
+                ZStack(alignment: .topLeading) {
+                    if viewModel.settings.systemPrompt.isEmpty {
+                        Text("Optional instructions sent with every chat…")
+                            .foregroundStyle(.secondary.opacity(0.6))
+                            .padding(.top, 8)
+                            .padding(.leading, 5)
+                            .allowsHitTesting(false)
+                    }
+                    TextEditor(text: $viewModel.settings.systemPrompt)
+                        .scrollContentBackground(.hidden)
+                        .frame(height: 140)
+                }
             } header: {
                 Text("Custom Instructions")
             } footer: {

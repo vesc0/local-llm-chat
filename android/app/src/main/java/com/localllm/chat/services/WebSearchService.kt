@@ -84,7 +84,7 @@ object WebSearchService {
 
     private fun searchSearXNG(query: String, baseUrl: String): List<SearchResult> {
         val base = baseUrl.trim().trimEnd('/')
-        if (base.isEmpty()) error("Set your SearXNG server URL in Settings › Web Search.")
+        if (base.isEmpty()) error("Set your SearXNG server URL in Settings › Tools & Instructions.")
         val url = "$base/search".toHttpUrlOrNull()
             ?.newBuilder()
             ?.addQueryParameter("q", query)
@@ -107,7 +107,7 @@ object WebSearchService {
 
     private fun searchTavily(query: String, apiKey: String): List<SearchResult> {
         val key = apiKey.trim()
-        if (key.isEmpty()) error("Enter your Tavily API key in Settings › Web Search.")
+        if (key.isEmpty()) error("Enter your Tavily API key in Settings › Tools & Instructions.")
         val json = buildJsonObject {
             put("api_key", key)
             put("query", query)
@@ -131,7 +131,7 @@ object WebSearchService {
 
     private fun searchBrave(query: String, apiKey: String): List<SearchResult> {
         val key = apiKey.trim()
-        if (key.isEmpty()) error("Enter your Brave Search API key in Settings › Web Search.")
+        if (key.isEmpty()) error("Enter your Brave Search API key in Settings › Tools & Instructions.")
         val url = "https://api.search.brave.com/res/v1/web/search".toHttpUrlOrNull()!!
             .newBuilder()
             .addQueryParameter("q", query)
@@ -155,7 +155,8 @@ object WebSearchService {
     }
 
     suspend fun fetchWebpage(urlString: String, maxChars: Int = 4500): String = withContext(Dispatchers.IO) {
-        val trimmed = urlString.trim()
+        var trimmed = urlString.trim()
+        if (trimmed.isNotEmpty() && "://" !in trimmed) trimmed = "https://$trimmed"
         val url = trimmed.toHttpUrlOrNull() ?: error("Invalid URL: $urlString")
         if (url.scheme != "http" && url.scheme != "https") error("Invalid URL: $urlString")
 
@@ -170,12 +171,29 @@ object WebSearchService {
     }
 
     fun extractReadableText(html: String): String {
+        val title = firstTagInnerText(html, "title")
+        val focused = listOf("main", "article")
+            .firstNotNullOfOrNull { tag ->
+                firstTagInnerHtml(html, tag)?.let(::stripAndNormalize)?.takeIf { it.length >= 200 }
+            }
+            ?: stripAndNormalize(html)
+
+        return if (!title.isNullOrEmpty() && !focused.startsWith(title)) "$title\n\n$focused" else focused
+    }
+
+    private fun stripAndNormalize(html: String): String {
         var cleaned = html
         val stripBlocks = listOf(
             Regex("""<script\b[^>]*>[\s\S]*?</script>""", RegexOption.IGNORE_CASE),
             Regex("""<style\b[^>]*>[\s\S]*?</style>""", RegexOption.IGNORE_CASE),
             Regex("""<noscript\b[^>]*>[\s\S]*?</noscript>""", RegexOption.IGNORE_CASE),
             Regex("""<svg\b[^>]*>[\s\S]*?</svg>""", RegexOption.IGNORE_CASE),
+            Regex("""<nav\b[^>]*>[\s\S]*?</nav>""", RegexOption.IGNORE_CASE),
+            Regex("""<header\b[^>]*>[\s\S]*?</header>""", RegexOption.IGNORE_CASE),
+            Regex("""<footer\b[^>]*>[\s\S]*?</footer>""", RegexOption.IGNORE_CASE),
+            Regex("""<aside\b[^>]*>[\s\S]*?</aside>""", RegexOption.IGNORE_CASE),
+            Regex("""<form\b[^>]*>[\s\S]*?</form>""", RegexOption.IGNORE_CASE),
+            Regex("""<select\b[^>]*>[\s\S]*?</select>""", RegexOption.IGNORE_CASE),
             Regex("""<!--[\s\S]*?-->"""),
         )
         for (regex in stripBlocks) cleaned = regex.replace(cleaned, " ")
@@ -189,19 +207,55 @@ object WebSearchService {
             .joinToString("\n")
     }
 
+    private fun firstTagInnerHtml(html: String, tag: String): String? =
+        Regex("""<$tag\b[^>]*>([\s\S]*?)</$tag>""", RegexOption.IGNORE_CASE)
+            .find(html)
+            ?.groupValues
+            ?.getOrNull(1)
+
+    private fun firstTagInnerText(html: String, tag: String): String? =
+        firstTagInnerHtml(html, tag)?.let(::cleanHtmlFragment)?.takeIf { it.isNotEmpty() }
+
     private fun cleanHtmlFragment(html: String): String =
         decodeHtmlEntities(Regex("""<[^>]+>""").replace(html, ""))
             .replace(Regex("""\s+"""), " ")
             .trim()
 
-    private fun decodeHtmlEntities(text: String): String = text
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&nbsp;", " ")
+    fun decodeHtmlEntities(text: String): String {
+        val named = text
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&nbsp;", " ")
+            .replace("&deg;", "°")
+            .replace("&middot;", "·")
+            .replace("&copy;", "©")
+            .replace("&reg;", "®")
+            .replace("&trade;", "™")
+            .replace("&ndash;", "–")
+            .replace("&mdash;", "—")
+            .replace("&hellip;", "…")
+            .replace("&lsquo;", "‘")
+            .replace("&rsquo;", "’")
+            .replace("&ldquo;", "“")
+            .replace("&rdquo;", "”")
+
+        return Regex("""&#(x[0-9a-fA-F]+|\d+);""").replace(named) { match ->
+            val token = match.groupValues[1]
+            val codePoint = if (token.startsWith("x", ignoreCase = true)) {
+                token.drop(1).toIntOrNull(16)
+            } else {
+                token.toIntOrNull(10)
+            }
+            if (codePoint != null && Character.isValidCodePoint(codePoint)) {
+                String(Character.toChars(codePoint))
+            } else {
+                match.value
+            }
+        }
+    }
 
     @Serializable
     private data class SearxPayload(val results: List<SearxItem> = emptyList())

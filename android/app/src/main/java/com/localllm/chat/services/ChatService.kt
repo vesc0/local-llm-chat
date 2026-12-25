@@ -20,9 +20,12 @@ fun interface ChatService {
     ): Flow<ChatEvent> = stream(messages).map { ChatEvent.Text(it) }
 }
 
-/** Collects a full response. Used for non-interactive work such as titling. */
-suspend fun ChatService.generate(messages: List<Message>) =
-    buildString { stream(messages).collect { append(it) } }.trim()
+/** Collects a full response with thinking disabled. Used for non-interactive work such as titling. */
+suspend fun ChatService.generate(messages: List<Message>) = buildString {
+    streamWithTools(messages, emptyList(), thinkingEnabled = false).collect { event ->
+        if (event is ChatEvent.Text) append(event.token)
+    }
+}.trim()
 
 val httpClient: OkHttpClient = OkHttpClient.Builder().readTimeout(2, TimeUnit.MINUTES).build()
 

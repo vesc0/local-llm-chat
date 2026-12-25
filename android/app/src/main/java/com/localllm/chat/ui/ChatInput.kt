@@ -1,6 +1,7 @@
 package com.localllm.chat.ui
 
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
@@ -62,6 +63,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.localllm.chat.models.Attachment
+import com.localllm.chat.models.AttachmentType
 import com.localllm.chat.ui.theme.AppTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -72,24 +75,41 @@ fun ChatInput(viewModel: ChatViewModel, modifier: Modifier = Modifier) {
     var text by rememberSaveable { mutableStateOf("") }
     var showMenu by remember { mutableStateOf(false) }
     var showToolsMenu by remember { mutableStateOf(false) }
+    var previewAttachment by remember { mutableStateOf<Attachment?>(null) }
     val canSend = text.isNotBlank() || viewModel.pendingAttachments.isNotEmpty()
     val appColors = AppTheme.colors
     val colors = MaterialTheme.colorScheme
 
     val resolver = LocalContext.current.contentResolver
     val scope = rememberCoroutineScope()
-    fun read(uri: Uri?, then: (ByteArray, String?) -> Unit) {
+    fun queryDisplayName(uri: Uri): String? = runCatching {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
+
+    fun read(uri: Uri?, then: (ByteArray, String?, String?) -> Unit) {
         uri ?: return
         scope.launch {
-            val bytes = withContext(Dispatchers.IO) { runCatching { resolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull() }
-            bytes?.let { then(it, resolver.getType(uri)) }
+            val result = withContext(Dispatchers.IO) {
+                val bytes = runCatching { resolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+                bytes?.let { Triple(it, resolver.getType(uri), queryDisplayName(uri)) }
+            }
+            result?.let { (bytes, mime, name) -> then(bytes, mime, name) }
         }
     }
     val pickImage = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
-        read(uri) { bytes, _ -> viewModel.attachImage(bytes) }
+        read(uri) { bytes, _, _ -> viewModel.attachImage(bytes) }
     }
     val pickDocument = rememberLauncherForActivityResult(OpenDocument()) { uri ->
-        read(uri) { bytes, type -> viewModel.attachDocument(bytes, isPdf = type == "application/pdf") }
+        read(uri) { bytes, type, name ->
+            viewModel.attachDocument(
+                bytes,
+                isPdf = type == "application/pdf" || name?.lowercase()?.endsWith(".pdf") == true,
+                displayName = name,
+            )
+        }
     }
 
     Column(
@@ -105,7 +125,11 @@ fun ChatInput(viewModel: ChatViewModel, modifier: Modifier = Modifier) {
             ) {
                 items(viewModel.pendingAttachments, key = { it.id }) { attachment ->
                     Box {
-                        AttachmentThumbnail(attachment, viewModel.attachments, 60.dp)
+                        if (attachment.type == AttachmentType.Image) {
+                            AttachmentThumbnail(attachment, viewModel.attachments, 60.dp)
+                        } else {
+                            DocumentChip(attachment) { previewAttachment = attachment }
+                        }
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
@@ -342,6 +366,10 @@ fun ChatInput(viewModel: ChatViewModel, modifier: Modifier = Modifier) {
                 }
             }
         }
+    }
+
+    previewAttachment?.let { attachment ->
+        DocumentPreviewDialog(attachment) { previewAttachment = null }
     }
 }
 

@@ -15,7 +15,13 @@ enum MathEvaluator {
     }
 
     static func evaluate(_ expression: String) throws -> String {
-        var parser = Parser(expression)
+        // Strip thousand-separator commas (e.g. "1,250 * 2" -> "1250 * 2").
+        let normalized = expression.replacingOccurrences(
+            of: #"(?<=\d),(?=\d{3}\b)"#,
+            with: "",
+            options: .regularExpression
+        )
+        var parser = Parser(normalized)
         let value = try parser.parseExpression()
         parser.skipWhitespace()
         if !parser.isAtEnd {

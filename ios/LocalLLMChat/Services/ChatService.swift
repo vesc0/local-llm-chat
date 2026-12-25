@@ -29,10 +29,12 @@ extension ChatService {
         }
     }
 
-    /// Collects a full response. Used for non-interactive work such as titling.
+    /// Collects a full response with thinking disabled. Used for non-interactive work such as titling.
     func generate(_ messages: [Message]) async throws -> String {
         var output = ""
-        for try await token in stream(messages) { output += token }
+        for try await event in stream(messages, tools: [], thinkingEnabled: false) {
+            if case .text(let token) = event { output += token }
+        }
         return output.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

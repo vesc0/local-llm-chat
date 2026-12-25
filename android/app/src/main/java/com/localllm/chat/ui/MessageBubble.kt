@@ -17,12 +17,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
@@ -37,10 +40,12 @@ import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +63,7 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,10 +71,12 @@ import coil3.compose.AsyncImage
 import com.localllm.chat.models.Attachment
 import com.localllm.chat.models.AttachmentType
 import com.localllm.chat.models.Message
+import com.localllm.chat.models.MessageSegmentKind
 import com.localllm.chat.models.Role
 import com.localllm.chat.models.TeX
 import com.localllm.chat.models.ThoughtParser
 import com.localllm.chat.models.ToolCallRecord
+import com.localllm.chat.models.answerText
 import com.localllm.chat.services.AttachmentStore
 import com.localllm.chat.ui.theme.AppTheme
 import com.mikepenz.markdown.compose.LocalMarkdownColors
@@ -88,8 +96,8 @@ import java.util.Date
 @Composable
 fun MessageBubble(message: Message, attachments: AttachmentStore) {
     val isUser = message.role == Role.User
-    val parsed = remember(message.content) { ThoughtParser.parse(message.content) }
     val colors = MaterialTheme.colorScheme
+    var previewAttachment by remember { mutableStateOf<Attachment?>(null) }
 
     Row(
         horizontalArrangement = Arrangement.spacedBy(12.dp, if (isUser) Alignment.End else Alignment.Start),
@@ -126,28 +134,84 @@ fun MessageBubble(message: Message, attachments: AttachmentStore) {
                     Modifier.padding(vertical = 2.dp)
                 },
             ) {
-                if (message.isStreaming && message.content.isEmpty() && message.toolCalls.isEmpty()) TypingIndicator()
+                if (message.isStreaming && message.content.isEmpty() && message.toolCalls.isEmpty() && message.segments.isEmpty()) {
+                    TypingIndicator()
+                }
                 if (message.attachments.isNotEmpty()) {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        message.attachments.forEach {
-                            AttachmentThumbnail(it, attachments, if (it.type == AttachmentType.Image) 150.dp else 64.dp)
+                        message.attachments.forEach { attachment ->
+                            if (attachment.type == AttachmentType.Image) {
+                                AttachmentThumbnail(attachment, attachments, 150.dp)
+                            } else {
+                                DocumentChip(attachment, onUserBubble = isUser) {
+                                    previewAttachment = attachment
+                                }
+                            }
                         }
                     }
                 }
-                if (message.toolCalls.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        message.toolCalls.forEach { ToolCallPill(it) }
+
+                if (isUser) {
+                    if (message.content.isNotEmpty()) {
+                        SelectionContainer { MarkdownText(message.content, Color.White) }
+                    }
+                } else if (message.segments.isNotEmpty()) {
+                    message.segments.forEach { segment ->
+                        when (segment.kind) {
+                            MessageSegmentKind.Thought -> {
+                                val trimmed = segment.text.trim()
+                                val active = message.isStreaming && segment.durationMillis == null
+                                if (trimmed.isNotEmpty() || active) {
+                                    ThoughtSection(
+                                        id = segment.id,
+                                        thought = trimmed,
+                                        durationMillis = segment.durationMillis,
+                                        isThinking = active,
+                                    )
+                                }
+                            }
+                            MessageSegmentKind.ToolCall -> {
+                                segment.toolCall?.let { ToolCallPill(it) }
+                            }
+                            MessageSegmentKind.Text -> {
+                                val trimmed = segment.text.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    SelectionContainer { MarkdownText(trimmed, colors.onSurface) }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Legacy fallback for conversations saved before chronological segments.
+                    val parsed = remember(message.content) { ThoughtParser.parse(message.content) }
+                    if (message.toolCalls.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            message.toolCalls.forEach { ToolCallPill(it) }
+                        }
+                    }
+                    parsed.thought?.let {
+                        ThoughtSection(
+                            id = message.id,
+                            thought = it,
+                            durationMillis = message.thoughtMillis,
+                            isThinking = message.isStreaming && parsed.answer.isEmpty(),
+                        )
+                    }
+                    if (parsed.answer.isNotEmpty()) {
+                        SelectionContainer { MarkdownText(parsed.answer, colors.onSurface) }
                     }
                 }
-                parsed.thought?.let { ThoughtSection(it, message, hasAnswer = parsed.answer.isNotEmpty()) }
-                if (parsed.answer.isNotEmpty()) {
-                    SelectionContainer { MarkdownText(parsed.answer, if (isUser) Color.White else colors.onSurface) }
-                }
+
                 if (message.isCancelled) Text("(cancelled)", style = MaterialTheme.typography.bodySmall, color = colors.error)
                 message.errorMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.error) }
             }
-            if (!message.isStreaming || message.content.isNotEmpty()) Footer(message, parsed.answer, isUser)
+            val hasContent = message.content.isNotEmpty() || message.segments.isNotEmpty() || message.toolCalls.isNotEmpty()
+            if (!message.isStreaming || hasContent) Footer(message, message.answerText, isUser)
         }
+    }
+
+    previewAttachment?.let { attachment ->
+        DocumentPreviewDialog(attachment) { previewAttachment = null }
     }
 }
 
@@ -182,9 +246,8 @@ private fun MarkdownText(text: String, color: Color) = Markdown(
 )
 
 @Composable
-private fun ThoughtSection(thought: String, message: Message, hasAnswer: Boolean) {
-    var isExpanded by rememberSaveable(message.id) { mutableStateOf(false) }
-    val isThinking = message.isStreaming && !hasAnswer
+private fun ThoughtSection(id: String, thought: String, durationMillis: Long?, isThinking: Boolean) {
+    var isExpanded by rememberSaveable(id) { mutableStateOf(false) }
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
 
     Column(
@@ -204,8 +267,8 @@ private fun ThoughtSection(thought: String, message: Message, hasAnswer: Boolean
                 ThinkingLabel()
             } else {
                 Text(
-                    if (message.thoughtMillis != null) {
-                        "Thought for %.1fs".format(message.thoughtMillis / 1000.0)
+                    if (durationMillis != null) {
+                        "Thought for %.1fs".format(durationMillis / 1000.0)
                     } else {
                         "Thought Process"
                     },
@@ -220,7 +283,7 @@ private fun ThoughtSection(thought: String, message: Message, hasAnswer: Boolean
                 modifier = Modifier.size(16.dp),
             )
         }
-        if (isExpanded) {
+        if (isExpanded && thought.isNotEmpty()) {
             Box(Modifier.padding(top = 6.dp)) {
                 MarkdownText(thought, secondary)
             }
@@ -309,6 +372,116 @@ private fun Footer(message: Message, answer: String, isUser: Boolean) {
             }
         }
     }
+}
+
+@Composable
+fun DocumentChip(attachment: Attachment, onUserBubble: Boolean = false, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val appColors = AppTheme.colors
+    val isPdf = attachment.type == AttachmentType.Pdf
+    val chars = attachment.extractedText?.length ?: 0
+    val kind = if (isPdf) "PDF" else "Text"
+    val subtitle = when {
+        chars >= 1000 -> "$kind · %.1fk chars".format(chars / 1000.0)
+        chars > 0 -> "$kind · $chars chars"
+        else -> kind
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .widthIn(max = 220.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (onUserBubble) Color.White.copy(alpha = 0.18f) else appColors.pillSurface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Icon(
+            if (isPdf) Icons.Outlined.PictureAsPdf else Icons.Outlined.Description,
+            contentDescription = null,
+            tint = when {
+                onUserBubble -> Color.White
+                isPdf -> colors.error
+                else -> colors.onSurfaceVariant
+            },
+            modifier = Modifier.size(20.dp),
+        )
+        Column {
+            Text(
+                attachment.label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = if (onUserBubble) Color.White else colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                color = if (onUserBubble) Color.White.copy(alpha = 0.8f) else colors.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+fun DocumentPreviewDialog(attachment: Attachment, onDismiss: () -> Unit) {
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    var isCopied by remember { mutableStateOf(false) }
+    val text = attachment.extractedText.orEmpty()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppTheme.colors.cardSurface,
+        shape = RoundedCornerShape(18.dp),
+        title = {
+            Text(
+                attachment.label,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        text = {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                SelectionContainer {
+                    Text(
+                        text.ifEmpty { "No text content available." },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done", fontWeight = FontWeight.SemiBold) }
+        },
+        dismissButton = if (text.isNotEmpty()) {
+            {
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(attachment.label, text)))
+                            isCopied = true
+                            delay(2000)
+                            isCopied = false
+                        }
+                    },
+                ) {
+                    Text(if (isCopied) "Copied" else "Copy")
+                }
+            }
+        } else {
+            null
+        },
+    )
 }
 
 @Composable

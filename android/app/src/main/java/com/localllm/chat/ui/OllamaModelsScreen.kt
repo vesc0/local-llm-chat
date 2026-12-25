@@ -182,20 +182,22 @@ fun OllamaModelsScreen(viewModel: ChatViewModel, onBack: () -> Unit) {
                                     ),
                                     color = if (isSelected) colors.primary else colors.onSurface,
                                 )
-                                val hasBadges = model.supportsTools || model.supportsThinking || model.supportsVision ||
-                                    model.parameterSize != null || model.quantization != null
-                                if (hasBadges) {
-                                    Spacer(Modifier.height(4.dp))
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        if (model.supportsTools) ModelBadge("Tools", appColors.badgeBlue)
-                                        if (model.supportsThinking) ModelBadge("Thinking", Color(0xFF5856D6))
-                                        if (model.supportsVision) ModelBadge("Vision", Color(0xFFAF52DE))
-                                        model.parameterSize?.let { ModelBadge(it, Color(0xFFFF9500)) }
-                                        model.quantization?.let { ModelBadge(it, colors.onSurfaceVariant) }
-                                    }
+                                val paramSize = model.parameterSize?.trim()?.takeIf { it.isNotEmpty() }
+                                val quant = model.quantization?.trim()?.takeIf { it.isNotEmpty() }
+                                val context = model.contextLength?.takeIf { it >= 1024 }
+                                val hasCapability = model.supportsTools || model.supportsThinking || model.supportsVision
+                                Spacer(Modifier.height(4.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    if (model.supportsTools) ModelBadge("Tools", appColors.badgeBlue)
+                                    if (model.supportsThinking) ModelBadge("Thinking", Color(0xFF5856D6))
+                                    if (model.supportsVision) ModelBadge("Vision", Color(0xFFAF52DE))
+                                    if (!hasCapability) ModelBadge("Text", colors.onSurfaceVariant)
+                                    context?.let { ModelBadge("${it / 1024}k context", Color(0xFF34C759)) }
+                                    paramSize?.let { ModelBadge("$it params", Color(0xFFFF9500)) }
+                                    quant?.let { ModelBadge("$it quant", colors.onSurfaceVariant) }
                                 }
                             }
                         }

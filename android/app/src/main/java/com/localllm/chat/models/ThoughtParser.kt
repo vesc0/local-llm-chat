@@ -11,12 +11,52 @@ object ThoughtParser {
         RegexOption.IGNORE_CASE,
     )
 
-    /** Splits a reply into its reasoning trace and its answer. */
+    private val openRegex = Regex(
+        """<(?:think|thought|\|begin_of_thought\|)>""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val closingRegex = Regex(
+        """</(?:think|thought)>|<\|end_of_thought\|>""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val artifactRegex = Regex(
+        """<channel\|>|<\|channel>(?:thought\s*)?""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    fun stripArtifacts(text: String): String =
+        if (text.isEmpty()) text else artifactRegex.replace(text, "")
+
+    fun firstOpenTag(text: String): MatchResult? =
+        if (text.isEmpty()) null else openRegex.find(text)
+
+    fun firstCloseTag(text: String): MatchResult? =
+        if (text.isEmpty()) null else closingRegex.find(text)
+
+    /**
+     * Splits a reply into its reasoning trace and its answer.
+     * Also handles chat templates that inject `<think>` in the prompt so the model's
+     * output begins mid-thought and emits only the closing `</think>`.
+     */
     fun parse(content: String): Result {
         val matches = regex.findAll(content).toList()
-        if (matches.isEmpty()) return Result(null, content)
-        val thought = matches.map { it.groupValues[1].trim() }.filter { it.isNotEmpty() }.joinToString("\n\n")
-        return Result(thought.ifEmpty { null }, regex.replace(content, "").trim())
+        if (matches.isNotEmpty()) {
+            val thought = matches
+                .map { stripArtifacts(it.groupValues[1]).trim() }
+                .filter { it.isNotEmpty() }
+                .joinToString("\n\n")
+            return Result(thought.ifEmpty { null }, stripArtifacts(regex.replace(content, "")).trim())
+        }
+        val lastClose = closingRegex.findAll(content).lastOrNull()
+        if (lastClose != null) {
+            val rawThought = content.substring(0, lastClose.range.first)
+            val cleanedThought = stripArtifacts(closingRegex.replace(rawThought, "\n\n")).trim()
+            val answer = stripArtifacts(content.substring(lastClose.range.last + 1)).trim()
+            return Result(cleanedThought.ifEmpty { null }, answer)
+        }
+        return Result(null, stripArtifacts(content))
     }
 }
 

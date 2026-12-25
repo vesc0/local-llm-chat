@@ -9,6 +9,7 @@ struct ChatInputView: View {
     @State private var showPhotoPicker = false
     @State private var showDocumentPicker = false
     @State private var showToolsPopover = false
+    @State private var previewAttachment: Attachment?
 
     private var canSend: Bool {
         !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -45,6 +46,9 @@ struct ChatInputView: View {
                 photoItem = nil
             }
         }
+        .sheet(item: $previewAttachment) { attachment in
+            DocumentPreviewSheet(attachment: attachment)
+        }
     }
 
     private var pendingRow: some View {
@@ -57,10 +61,10 @@ struct ChatInputView: View {
                             if let filename = attachment.filename {
                                 AttachmentImage(filename: filename, size: 60)
                             }
-                        case .pdf:
-                            DocumentThumbnail(icon: "doc.text.fill", color: .red)
-                        case .text:
-                            DocumentThumbnail(icon: "doc.plaintext.fill", color: .gray)
+                        case .pdf, .text:
+                            DocumentChip(attachment: attachment) {
+                                previewAttachment = attachment
+                            }
                         }
 
                         Button {

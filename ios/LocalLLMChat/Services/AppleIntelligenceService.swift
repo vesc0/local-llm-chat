@@ -23,13 +23,14 @@ struct AppleIntelligenceService: ChatService {
             let task = Task {
                 do {
                     let history = Transcript(entries: messages.dropLast().map(Transcript.Entry.init))
-                    let foundationTools = Self.wrap(tools: tools) { event in
+                    let guardActor = ToolCallGuard()
+                    let foundationTools = Self.wrap(tools: tools, guardActor: guardActor) { event in
                         continuation.yield(event)
                     }
                     let session = LanguageModelSession(tools: foundationTools, transcript: history)
                     var sent = ""
                     // Snapshots are cumulative; yield only the new suffix.
-                    for try await snapshot in session.streamResponse(to: messages.last?.content ?? "") {
+                    for try await snapshot in session.streamResponse(to: messages.last?.prompt ?? "") {
                         continuation.yield(.text(String(snapshot.content.dropFirst(sent.count))))
                         sent = snapshot.content
                     }
@@ -44,18 +45,17 @@ struct AppleIntelligenceService: ChatService {
 
     private static func wrap(
         tools: [any AgentTool],
+        guardActor: ToolCallGuard,
         onEvent: @escaping @Sendable (ChatEvent) -> Void
     ) -> [any Tool] {
         tools.compactMap { tool in
             switch tool {
-            case let t as CurrentDateTimeTool:
-                FoundationDateTimeTool(tool: t, onEvent: onEvent)
             case let t as CalculateTool:
-                FoundationCalculateTool(tool: t, onEvent: onEvent)
+                FoundationCalculateTool(tool: t, guardActor: guardActor, onEvent: onEvent)
             case let t as WebSearchTool:
-                FoundationWebSearchTool(tool: t, onEvent: onEvent)
+                FoundationWebSearchTool(tool: t, guardActor: guardActor, onEvent: onEvent)
             case let t as FetchWebpageTool:
-                FoundationFetchWebpageTool(tool: t, onEvent: onEvent)
+                FoundationFetchWebpageTool(tool: t, guardActor: guardActor, onEvent: onEvent)
             default:
                 nil
             }
@@ -65,83 +65,47 @@ struct AppleIntelligenceService: ChatService {
 
 // MARK: - Native FoundationModels Tool Adapters
 
-private func runAdaptedTool(
-    _ tool: any AgentTool,
-    arguments: [String: String],
-    onEvent: @Sendable (ChatEvent) -> Void
-) async -> String {
-    let recordId = UUID().uuidString
-    let argsText = arguments.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: "\n")
-    onEvent(.toolStarted(ToolCallRecord(
-        id: recordId,
-        name: tool.name,
-        summary: tool.summary(for: arguments),
-        arguments: argsText
-    )))
-    do {
-        let output = try await tool.execute(arguments: arguments)
-        onEvent(.toolFinished(id: recordId, result: output, isError: false))
-        return output
-    } catch {
-        let message = "Tool error: \(error.localizedDescription)"
-        onEvent(.toolFinished(id: recordId, result: message, isError: true))
-        return message
-    }
-}
-
-private struct FoundationDateTimeTool: Tool {
-    let tool: CurrentDateTimeTool
-    let onEvent: @Sendable (ChatEvent) -> Void
-
-    let name = "get_current_datetime"
-    let description = "Get the user's current local date, time, day of the week, and timezone."
-
-    @Generable
-    struct Arguments {}
-
-    func call(arguments: Arguments) async throws -> String {
-        await runAdaptedTool(tool, arguments: [:], onEvent: onEvent)
-    }
-}
-
 private struct FoundationCalculateTool: Tool {
     let tool: CalculateTool
+    let guardActor: ToolCallGuard
     let onEvent: @Sendable (ChatEvent) -> Void
 
     let name = "calculate"
-    let description = "Evaluate a mathematical expression safely."
+    let description = "ONLY call when the user explicitly asks to compute a numeric math expression. Do NOT pass units, currency, or HH:MM times."
 
     @Generable
     struct Arguments {
-        @Guide(description: "Math expression such as '(1250 * 0.18) + sqrt(144)'")
+        @Guide(description: "Pure numeric math expression containing only numbers, operators, and standard math functions.")
         let expression: String
     }
 
     func call(arguments: Arguments) async throws -> String {
-        await runAdaptedTool(tool, arguments: ["expression": arguments.expression], onEvent: onEvent)
+        await guardActor.execute(tool: tool, name: name, arguments: ["expression": arguments.expression], onEvent: onEvent)
     }
 }
 
 private struct FoundationWebSearchTool: Tool {
     let tool: WebSearchTool
+    let guardActor: ToolCallGuard
     let onEvent: @Sendable (ChatEvent) -> Void
 
     let name = "web_search"
-    let description = "Search the internet for up-to-date information, news, facts, or documentation."
+    let description = "ONLY call when you need live, current, or external facts from the internet that you do not already know."
 
     @Generable
     struct Arguments {
-        @Guide(description: "The search query")
+        @Guide(description: "Concise web search query")
         let query: String
     }
 
     func call(arguments: Arguments) async throws -> String {
-        await runAdaptedTool(tool, arguments: ["query": arguments.query], onEvent: onEvent)
+        await guardActor.execute(tool: tool, name: name, arguments: ["query": arguments.query], onEvent: onEvent)
     }
 }
 
 private struct FoundationFetchWebpageTool: Tool {
     let tool: FetchWebpageTool
+    let guardActor: ToolCallGuard
     let onEvent: @Sendable (ChatEvent) -> Void
 
     let name = "fetch_webpage"
@@ -154,7 +118,7 @@ private struct FoundationFetchWebpageTool: Tool {
     }
 
     func call(arguments: Arguments) async throws -> String {
-        await runAdaptedTool(tool, arguments: ["url": arguments.url], onEvent: onEvent)
+        await guardActor.execute(tool: tool, name: name, arguments: ["url": arguments.url], onEvent: onEvent)
     }
 }
 
@@ -172,7 +136,7 @@ extension SystemLanguageModel.Availability {
 
 private extension Transcript.Entry {
     init(_ message: Message) {
-        let segments: [Transcript.Segment] = [.text(.init(content: message.content))]
+        let segments: [Transcript.Segment] = [.text(.init(content: message.prompt))]
         switch message.role {
         case .system: self = .instructions(.init(segments: segments, toolDefinitions: []))
         case .user: self = .prompt(.init(segments: segments))

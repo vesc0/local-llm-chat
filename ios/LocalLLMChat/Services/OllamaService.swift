@@ -5,6 +5,7 @@ struct OllamaModelInfo: Identifiable, Equatable, Sendable {
     let name: String
     let parameterSize: String?
     let quantization: String?
+    let contextLength: Int?
     let capabilities: [String]
 
     var supportsTools: Bool { capabilities.contains("tools") }
@@ -55,8 +56,11 @@ struct OllamaService: ChatService {
                     var payload = await buildPayload(messages)
                     var includeTools = !tools.isEmpty
                     var sendThinkOff = !thinkingEnabled
+                    let guardActor = ToolCallGuard()
+                    var round = 0
+                    var needsFinalAnswer = false
 
-                    for _ in 0..<Self.maxToolRounds {
+                    while round < Self.maxToolRounds {
                         let request = try makeChatRequest(
                             payload: payload,
                             tools: includeTools ? tools : [],
@@ -74,6 +78,7 @@ struct OllamaService: ChatService {
                             continue
                         }
                         try Self.validate(response)
+                        round += 1
 
                         var isThinking = false
                         var roundContent = ""
@@ -95,7 +100,10 @@ struct OllamaService: ChatService {
                         }
 
                         if isThinking { continuation.yield(.text("\n</think>\n")) }
-                        if roundToolCalls.isEmpty { break }
+                        if roundToolCalls.isEmpty {
+                            needsFinalAnswer = false
+                            break
+                        }
 
                         // Record assistant message with tool calls in the Ollama wire history.
                         let wireCalls: [[String: Any]] = roundToolCalls.map { call in
@@ -117,37 +125,41 @@ struct OllamaService: ChatService {
                             try Task.checkCancellation()
                             let args = call.function.stringArguments
                             let tool = tools.first { $0.name == call.function.name }
-                            let recordId = UUID().uuidString
-                            let argsText = Self.formatArguments(args)
-                            let summary = tool?.summary(for: args) ?? "Called \(call.function.name)"
-                            continuation.yield(.toolStarted(ToolCallRecord(
-                                id: recordId,
+                            let result = await guardActor.execute(
+                                tool: tool,
                                 name: call.function.name,
-                                summary: summary,
-                                arguments: argsText
-                            )))
-
-                            let result: String
-                            let isError: Bool
-                            if let tool {
-                                do {
-                                    result = try await tool.execute(arguments: args)
-                                    isError = false
-                                } catch {
-                                    result = "Tool error: \(error.localizedDescription)"
-                                    isError = true
-                                }
-                            } else {
-                                result = "Unknown tool: \(call.function.name)"
-                                isError = true
+                                arguments: args
+                            ) { event in
+                                continuation.yield(event)
                             }
-
-                            continuation.yield(.toolFinished(id: recordId, result: result, isError: isError))
                             payload.append([
                                 "role": "tool",
                                 "content": result,
                             ])
                         }
+                        needsFinalAnswer = true
+                    }
+
+                    // If we hit the tool-round cap while the model was still requesting tools,
+                    // run one final tool-free pass so the user always gets an answer.
+                    if needsFinalAnswer {
+                        let request = try makeChatRequest(
+                            payload: payload,
+                            tools: [],
+                            disableThinking: sendThinkOff
+                        )
+                        let (bytes, response) = try await Self.session.bytes(for: request)
+                        try Self.validate(response)
+                        var isThinking = false
+                        for try await line in bytes.lines {
+                            try Task.checkCancellation()
+                            guard let data = line.data(using: .utf8),
+                                  let chunk = try? JSONDecoder().decode(StreamChunk.self, from: data)
+                            else { continue }
+                            let text = Self.render(chunk.message, isThinking: &isThinking)
+                            if !text.isEmpty { continuation.yield(.text(text)) }
+                        }
+                        if isThinking { continuation.yield(.text("\n</think>\n")) }
                     }
 
                     continuation.finish()
@@ -178,12 +190,15 @@ struct OllamaService: ChatService {
         return await withTaskGroup(of: OllamaModelInfo.self) { group in
             for tag in tags {
                 group.addTask {
-                    let capabilities = await fetchCapabilities(base: base, modelName: tag.name)
+                    let details = await fetchShowInfo(base: base, modelName: tag.name)
+                    let paramSize = Self.nonEmpty(tag.details?.parameter_size)
+                    let quant = Self.nonEmpty(tag.details?.quantization_level)
                     return OllamaModelInfo(
                         name: tag.name,
-                        parameterSize: tag.details?.parameter_size,
-                        quantization: tag.details?.quantization_level,
-                        capabilities: capabilities
+                        parameterSize: paramSize,
+                        quantization: quant,
+                        contextLength: details.contextLength,
+                        capabilities: details.capabilities
                     )
                 }
             }
@@ -194,16 +209,26 @@ struct OllamaService: ChatService {
         }
     }
 
-    private static func fetchCapabilities(base: URL, modelName: String) async -> [String] {
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    private static func fetchShowInfo(base: URL, modelName: String) async -> (capabilities: [String], contextLength: Int?) {
         var request = URLRequest(url: base.appending(path: "api/show"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: ["name": modelName])
         guard let (data, response) = try? await discoverySession.data(for: request),
               let http = response as? HTTPURLResponse, http.statusCode == 200,
-              let decoded = try? JSONDecoder().decode(ShowResponse.self, from: data)
-        else { return [] }
-        return decoded.capabilities ?? []
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return ([], nil) }
+        let capabilities = json["capabilities"] as? [String] ?? []
+        let modelInfo = json["model_info"] as? [String: Any]
+        let contextLength = modelInfo?.first(where: { $0.key.hasSuffix(".context_length") })?.value as? Int
+        return (capabilities, contextLength)
     }
 
     // MARK: - Request
@@ -211,7 +236,7 @@ struct OllamaService: ChatService {
     private func buildPayload(_ messages: [Message]) async -> [[String: Any]] {
         var payload: [[String: Any]] = []
         for message in messages {
-            var entry: [String: Any] = ["role": message.role.rawValue, "content": message.content]
+            var entry: [String: Any] = ["role": message.role.rawValue, "content": message.prompt]
             let images = await AttachmentStore.shared.base64Images(for: message.attachments ?? [])
             if !images.isEmpty { entry["images"] = images }
             payload.append(entry)
@@ -230,7 +255,7 @@ struct OllamaService: ChatService {
             "stream": true,
         ]
         if !tools.isEmpty {
-            body["tools"] = tools.map(\.ollamaSchema)
+            body["tools"] = tools.map(\.toolSpec)
         }
         if disableThinking {
             body["think"] = false
@@ -327,8 +352,5 @@ struct OllamaService: ChatService {
             let details: Details?
         }
         let models: [Tag]
-    }
-    private struct ShowResponse: Decodable {
-        let capabilities: [String]?
     }
 }

@@ -109,7 +109,7 @@ enum WebSearchService {
     private static func searchSearXNG(query: String, baseUrl: String) async throws -> [SearchResult] {
         let trimmedBase = baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard !trimmedBase.isEmpty else {
-            throw SearchError.missingConfiguration("Set your SearXNG server URL in Settings › Web Search.")
+            throw SearchError.missingConfiguration("Set your SearXNG server URL in Settings › Tools & Instructions.")
         }
         var components = URLComponents(string: "\(trimmedBase)/search")
         components?.queryItems = [
@@ -134,7 +134,7 @@ enum WebSearchService {
     private static func searchTavily(query: String, apiKey: String) async throws -> [SearchResult] {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else {
-            throw SearchError.missingConfiguration("Enter your Tavily API key in Settings › Web Search.")
+            throw SearchError.missingConfiguration("Enter your Tavily API key in Settings › Tools & Instructions.")
         }
         var request = URLRequest(url: URL(string: "https://api.tavily.com/search")!)
         request.httpMethod = "POST"
@@ -160,7 +160,7 @@ enum WebSearchService {
     private static func searchBrave(query: String, apiKey: String) async throws -> [SearchResult] {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else {
-            throw SearchError.missingConfiguration("Enter your Brave Search API key in Settings › Web Search.")
+            throw SearchError.missingConfiguration("Enter your Brave Search API key in Settings › Tools & Instructions.")
         }
         var components = URLComponents(string: "https://api.search.brave.com/res/v1/web/search")!
         components.queryItems = [
@@ -189,7 +189,10 @@ enum WebSearchService {
     // MARK: - Webpage fetch
 
     static func fetchWebpage(urlString: String, maxChars: Int = 4500) async throws -> String {
-        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, !trimmed.contains("://") {
+            trimmed = "https://" + trimmed
+        }
         guard let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https"
@@ -211,18 +214,47 @@ enum WebSearchService {
     }
 
     static func extractReadableText(from html: String) -> String {
+        // Prefer <main> or <article> when present and substantial so site chrome/nav menus don't eat the token budget.
+        let title = firstTagInnerText(in: html, tag: "title")
+        let focused: String = {
+            for tag in ["main", "article"] {
+                if let body = firstTagInnerHTML(in: html, tag: tag) {
+                    let candidate = stripAndNormalize(body)
+                    if candidate.count >= 200 { return candidate }
+                }
+            }
+            return stripAndNormalize(html)
+        }()
+
+        if let title, !title.isEmpty, !focused.hasPrefix(title) {
+            return "\(title)\n\n\(focused)"
+        }
+        return focused
+    }
+
+    private static func stripAndNormalize(_ html: String) -> String {
         var cleaned = html
         let stripBlocks = [
             #"<script\b[^>]*>[\s\S]*?</script>"#,
             #"<style\b[^>]*>[\s\S]*?</style>"#,
             #"<noscript\b[^>]*>[\s\S]*?</noscript>"#,
             #"<svg\b[^>]*>[\s\S]*?</svg>"#,
+            #"<nav\b[^>]*>[\s\S]*?</nav>"#,
+            #"<header\b[^>]*>[\s\S]*?</header>"#,
+            #"<footer\b[^>]*>[\s\S]*?</footer>"#,
+            #"<aside\b[^>]*>[\s\S]*?</aside>"#,
+            #"<form\b[^>]*>[\s\S]*?</form>"#,
+            #"<select\b[^>]*>[\s\S]*?</select>"#,
             #"<!--[\s\S]*?-->"#,
         ]
         for pattern in stripBlocks {
             cleaned = cleaned.replacingOccurrences(of: pattern, with: " ", options: [.regularExpression, .caseInsensitive])
         }
-        cleaned = cleaned.replacingOccurrences(of: #"</?(?:p|div|br|li|h[1-6]|tr|section|article)\b[^>]*>"#, with: "\n", options: [.regularExpression, .caseInsensitive])
+        cleaned = cleaned.replacingOccurrences(
+            of: #"</?(?:p|div|br|li|h[1-6]|tr|section|article)\b[^>]*>"#,
+            with: "\n",
+            options: [.regularExpression, .caseInsensitive]
+        )
         cleaned = cleaned.replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression)
         cleaned = decodeHTMLEntities(cleaned)
 
@@ -233,6 +265,20 @@ enum WebSearchService {
         return lines.joined(separator: "\n")
     }
 
+    private static func firstTagInnerHTML(in html: String, tag: String) -> String? {
+        let pattern = "<\(tag)\\b[^>]*>([\\s\\S]*?)</\(tag)>"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return nil }
+        let ns = html as NSString
+        guard let match = regex.firstMatch(in: html, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        return ns.substring(with: match.range(at: 1))
+    }
+
+    private static func firstTagInnerText(in html: String, tag: String) -> String? {
+        guard let inner = firstTagInnerHTML(in: html, tag: tag) else { return nil }
+        let cleaned = cleanHTMLFragment(inner)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
     private static func cleanHTMLFragment(_ html: String) -> String {
         let stripped = html.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
         return decodeHTMLEntities(stripped)
@@ -240,15 +286,41 @@ enum WebSearchService {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func decodeHTMLEntities(_ text: String) -> String {
-        text
+    static func decodeHTMLEntities(_ text: String) -> String {
+        var out = text
             .replacingOccurrences(of: "&amp;", with: "&")
             .replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">")
             .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&#39;", with: "'")
             .replacingOccurrences(of: "&apos;", with: "'")
             .replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: "&deg;", with: "°")
+            .replacingOccurrences(of: "&middot;", with: "·")
+            .replacingOccurrences(of: "&copy;", with: "©")
+            .replacingOccurrences(of: "&reg;", with: "®")
+            .replacingOccurrences(of: "&trade;", with: "™")
+            .replacingOccurrences(of: "&ndash;", with: "–")
+            .replacingOccurrences(of: "&mdash;", with: "—")
+            .replacingOccurrences(of: "&hellip;", with: "…")
+            .replacingOccurrences(of: "&lsquo;", with: "‘")
+            .replacingOccurrences(of: "&rsquo;", with: "’")
+            .replacingOccurrences(of: "&ldquo;", with: "“")
+            .replacingOccurrences(of: "&rdquo;", with: "”")
+
+        // Decode numeric entities like &#x27;, &#8217;, &#xB0;
+        guard let regex = try? NSRegularExpression(pattern: #"&#(x[0-9a-fA-F]+|\d+);"#) else { return out }
+        let ns = out as NSString
+        let matches = regex.matches(in: out, range: NSRange(location: 0, length: ns.length))
+        for match in matches.reversed() {
+            let token = ns.substring(with: match.range(at: 1))
+            let codePoint: UInt32? = token.hasPrefix("x") || token.hasPrefix("X")
+                ? UInt32(token.dropFirst(), radix: 16)
+                : UInt32(token, radix: 10)
+            if let cp = codePoint, let scalar = UnicodeScalar(cp) {
+                out = (out as NSString).replacingCharacters(in: match.range, with: String(scalar))
+            }
+        }
+        return out
     }
 
     private static func validate(_ response: URLResponse) throws {
