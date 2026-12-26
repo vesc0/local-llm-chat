@@ -65,6 +65,7 @@ fun App(viewModel: ChatViewModel) {
         composable("ollama") { OllamaModelsScreen(viewModel, back) }
         composable("models") { LocalModelsScreen(viewModel, back) }
         composable("images") { ImagesScreen(viewModel, back) }
+        composable("files") { UploadedFilesScreen(viewModel, back) }
     }
 }
 

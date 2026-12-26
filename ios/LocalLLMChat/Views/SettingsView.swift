@@ -91,6 +91,7 @@ struct SettingsView: View {
 
                 Section("Storage") {
                     NavigationLink("Manage Uploaded Images") { AttachmentManagerView() }
+                    NavigationLink("Manage Uploaded Files") { UploadedFilesView() }
                     Button("Clear All Cached Models & Data", role: .destructive) {
                         confirmingClear = true
                     }

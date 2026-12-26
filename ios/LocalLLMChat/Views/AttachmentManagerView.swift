@@ -97,3 +97,100 @@ private struct PreviewedImage: Identifiable {
     let url: URL
     var id: String { url.absoluteString }
 }
+
+struct UploadedFilesView: View {
+    @EnvironmentObject private var viewModel: ChatViewModel
+    @State private var previewAttachment: Attachment?
+
+    private struct FileEntry: Identifiable {
+        let conversationId: String
+        let conversationTitle: String
+        let messageId: String
+        let timestamp: Date
+        let attachment: Attachment
+
+        var id: String { "\(conversationId)-\(messageId)-\(attachment.id)" }
+    }
+
+    private var entries: [FileEntry] {
+        viewModel.conversations.flatMap { conversation in
+            conversation.messages.flatMap { message in
+                (message.attachments ?? [])
+                    .filter { $0.type != .image }
+                    .map { attachment in
+                        FileEntry(
+                            conversationId: conversation.id,
+                            conversationTitle: conversation.title,
+                            messageId: message.id,
+                            timestamp: message.timestamp,
+                            attachment: attachment
+                        )
+                    }
+            }
+        }
+        .sorted { $0.timestamp > $1.timestamp }
+    }
+
+    var body: some View {
+        List {
+            if entries.isEmpty {
+                ContentUnavailableView("No Uploaded Files", systemImage: "doc.text")
+            } else {
+                ForEach(entries) { entry in
+                    Button { previewAttachment = entry.attachment } label: { row(entry) }
+                        .foregroundStyle(.primary)
+                }
+                .onDelete(perform: delete)
+            }
+        }
+        .navigationTitle("Uploaded Files")
+        .sheet(item: $previewAttachment) { attachment in
+            DocumentPreviewSheet(attachment: attachment)
+        }
+    }
+
+    private func row(_ entry: FileEntry) -> some View {
+        let isPdf = entry.attachment.type == .pdf
+        let chars = entry.attachment.extractedText?.count ?? 0
+        let sizeText = chars >= 1000
+            ? String(format: "%.1fk chars", Double(chars) / 1000.0)
+            : "\(chars) chars"
+
+        return HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Theme.surface)
+                    .frame(width: 44, height: 44)
+                Image(systemName: isPdf ? "doc.text.fill" : "doc.plaintext.fill")
+                    .font(.system(size: 20))
+                    .foregroundStyle(isPdf ? .red : .secondary)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.attachment.label)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                Text("\(isPdf ? "PDF" : "Text") · \(sizeText) • \(entry.timestamp, style: .date)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Text(entry.conversationTitle)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func delete(_ offsets: IndexSet) {
+        let current = entries
+        for idx in offsets {
+            let entry = current[idx]
+            viewModel.deleteDocumentAttachment(
+                conversationId: entry.conversationId,
+                messageId: entry.messageId,
+                attachmentId: entry.attachment.id
+            )
+        }
+    }
+}

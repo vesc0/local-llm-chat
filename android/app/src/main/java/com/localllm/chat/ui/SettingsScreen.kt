@@ -104,6 +104,8 @@ fun SettingsScreen(viewModel: ChatViewModel, onNavigate: (String) -> Unit, onBac
             FormSection("Storage") {
                 NavigationRow("Manage Uploaded Images") { onNavigate("images") }
                 FormDivider()
+                NavigationRow("Manage Uploaded Files") { onNavigate("files") }
+                FormDivider()
                 FormRow(onClick = { confirmingClear = true }) {
                     Text(
                         "Delete All Downloaded Models",

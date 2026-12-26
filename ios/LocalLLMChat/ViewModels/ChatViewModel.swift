@@ -45,7 +45,7 @@ final class ChatViewModel: ObservableObject {
             persist()
             return
         }
-        let conversation = Conversation(title: "New Chat", messages: [], model: settings.selectedModel)
+        let conversation = Conversation(title: "New Chat", messages: [], model: settings.activeModelName ?? "")
         conversations.insert(conversation, at: 0)
         activeConversationId = conversation.id
         persist()
@@ -95,6 +95,16 @@ final class ChatViewModel: ObservableObject {
         }
     }
 
+    func deleteDocumentAttachment(conversationId: String, messageId: String, attachmentId: String) {
+        guard let cIdx = conversations.firstIndex(where: { $0.id == conversationId }),
+              let mIdx = conversations[cIdx].messages.firstIndex(where: { $0.id == messageId }),
+              var list = conversations[cIdx].messages[mIdx].attachments
+        else { return }
+        list.removeAll { $0.id == attachmentId }
+        conversations[cIdx].messages[mIdx].attachments = list.isEmpty ? nil : list
+        persist()
+    }
+
     // MARK: - Sending
 
     func send(_ text: String) {
@@ -115,6 +125,9 @@ final class ChatViewModel: ObservableObject {
             attachments: attachments.isEmpty ? nil : attachments
         ))
         conversations[index].updatedAt = Date()
+        if let activeModel = settings.activeModelName {
+            conversations[index].model = activeModel
+        }
 
         let isFirstExchange = conversations[index].messages.count == 1
         if isFirstExchange {
@@ -270,7 +283,7 @@ final class ChatViewModel: ObservableObject {
         if hasTools {
             var guidance = "Answer greetings, general knowledge, and simple questions directly without calling tools. Only call a tool when you genuinely need external information or an exact numeric calculation."
             if options.webSearch {
-                guidance += " Cite sources when you use web results."
+                guidance += " Cite sources when you use web results. If search snippets don't contain the exact detail you need, call fetch_webpage on the most promising result URL."
             }
             parts.append(guidance)
         }

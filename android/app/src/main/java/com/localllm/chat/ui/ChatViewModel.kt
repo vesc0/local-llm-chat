@@ -135,6 +135,13 @@ class ChatViewModel(
         if (filenames.isNotEmpty()) viewModelScope.launch(Dispatchers.IO) { attachments.delete(filenames) }
     }
 
+    fun deleteDocumentAttachment(conversationId: String, messageId: String, attachmentId: String) {
+        updateMessage(conversationId, messageId) { message ->
+            message.copy(attachments = message.attachments.filterNot { it.id == attachmentId })
+        }
+        persist()
+    }
+
     fun downloadModel(repoId: String) = models.download(viewModelScope, repoId)
 
     fun deleteModel(model: LocalModel) {
@@ -296,7 +303,9 @@ class ChatViewModel(
                     var guidance =
                         "Answer greetings, general knowledge, and simple questions directly without calling tools. " +
                             "Only call a tool when you genuinely need external information or an exact numeric calculation."
-                    if (options.webSearch) guidance += " Cite sources when you use web results."
+                    if (options.webSearch) {
+                        guidance += " Cite sources when you use web results. If search snippets don't contain the exact detail you need, call fetch_webpage on the most promising result URL."
+                    }
                     add(guidance)
                 }
             }
